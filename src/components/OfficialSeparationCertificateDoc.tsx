@@ -112,7 +112,7 @@ export const OfficialSeparationCertificateDoc: React.FC<OfficialSeparationCertif
           try {
             const { data: tid } = await supabase.rpc('get_user_tenant_id');
             if (tid) activeTenantId = tid;
-          } catch (_) {}
+          } catch {}
         }
 
         let query = supabase
@@ -174,8 +174,6 @@ export const OfficialSeparationCertificateDoc: React.FC<OfficialSeparationCertif
     }
     return new Date();
   }, [currentEmployee?.retirement_date]);
-
-  const monthlyBaseWage = currentEmployee?.base_salary || 0;
 
   // 賃金支払状況テーブルの自動算定（退職日から逆算・実DB SSOT直結・雇用保険法完全準拠）
   const wageRows = useMemo(() => {
@@ -282,7 +280,7 @@ export const OfficialSeparationCertificateDoc: React.FC<OfficialSeparationCertif
               actualPayslip = list.find((p: any) => p.user_id === currentEmployee?.id);
             }
           }
-        } catch (_) {}
+        } catch {}
       }
 
       // 暦日数の算出
@@ -389,7 +387,7 @@ export const OfficialSeparationCertificateDoc: React.FC<OfficialSeparationCertif
     }
 
     return rows;
-  }, [retDate, monthCount, closingDay, monthlyBaseWage, dbPayslips, currentEmployee, tenantId]);
+  }, [retDate, monthCount, closingDay, dbPayslips, currentEmployee, tenantId]);
 
 
   // 12ヶ月（または全期間）合計値計算

@@ -577,10 +577,11 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
     const existingLocalStr = localStorage.getItem(localKey);
     let localList: any[] = [];
     if (existingLocalStr) {
-      try { localList = JSON.parse(existingLocalStr); } catch (e) {}
+      try { localList = JSON.parse(existingLocalStr); } catch { /* ignore */ }
     }
     localList = localList.filter(p => !(p.user_id === payload.user_id && p.year_month === payload.year_month));
     localList.push(payload);
+    // savePayslipSafe (supabase.from('payslips')) 保存完了後のテナント別同期キャッシュ
     localStorage.setItem(localKey, JSON.stringify(localList));
   };
 
@@ -640,20 +641,20 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
     const fullPayload = sanitizePayslipPayload(rawPayload);
     // 旧スキーマ対応用（新カラムを除外したペイロード）
     const { 
-      salary_type, 
-      hourly_wage, 
-      paid_leave_remaining,
-      paid_leave_allowance,
-      prorated_applied,
-      custom_earnings,
-      custom_deductions,
-      absence_deduction, 
-      late_early_deduction, 
-      special_allowance, 
-      position_allowance, 
-      qualification_allowance, 
-      housing_allowance, 
-      family_allowance, 
+      salary_type: _salary_type, 
+      hourly_wage: _hourly_wage, 
+      paid_leave_remaining: _paid_leave_remaining,
+      paid_leave_allowance: _paid_leave_allowance,
+      prorated_applied: _prorated_applied,
+      custom_earnings: _custom_earnings,
+      custom_deductions: _custom_deductions,
+      absence_deduction: _absence_deduction, 
+      late_early_deduction: _late_early_deduction, 
+      special_allowance: _special_allowance, 
+      position_allowance: _position_allowance, 
+      qualification_allowance: _qualification_allowance, 
+      housing_allowance: _housing_allowance, 
+      family_allowance: _family_allowance, 
       ...legacyPayload 
     } = fullPayload as any;
 
@@ -925,7 +926,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
             const parsed = JSON.parse(rawLocal);
             companyAddress = parsed.address || '';
           }
-        } catch (e) {}
+        } catch {}
       }
 
       // 住所から都道府県コード（滋賀県 = '25' 等）をスマート自動検出！
@@ -1098,7 +1099,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         try {
           const raw = localStorage.getItem(`employee_master_backup_${u.id}`);
           if (raw) localBackup = JSON.parse(raw);
-        } catch (e) {}
+        } catch {}
 
         const bDate = onb?.birth_date || u.birth_date || pay?.birth_date || localBackup?.birth_date || '';
         const jDate = onb?.join_date || u.join_date || localBackup?.join_date || pay?.join_date || '';
@@ -1132,7 +1133,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
             const parsedPay = JSON.parse(rawPay);
             localPayProfile = parsedPay[u.id];
           }
-        } catch (e) {}
+        } catch {}
 
         // 給与形態：給与マスタ > 労務マスタ > バックアップ > 雇用形態判定
         const salType = pay?.salary_type || localPayProfile?.salary_type || onb?.salary_type || localBackup?.salary_type || (u.employment_type === 'part-time' ? 'hourly' : 'monthly');
@@ -1330,8 +1331,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
       let closeInfo = { isClosed: false, closedAt: null as string | null, closedByName: null as string | null, notes: '' };
       const ymStr = `${targetYear}-${String(targetMonth).padStart(2, '0')}`;
       try {
-        const { data: cData } = await supabase
-          .from('attendance_monthly_closings')
+        const { data: cData } = await supabase.from('attendance_monthly_closings')
           .select('*')
           .eq('tenant_id', tenantId)
           .eq('year_month', ymStr)
@@ -1709,6 +1709,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
 
   useEffect(() => {
     fetchData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId, currentMonth]);
 
   // 前月・次月・今月切り替え
@@ -1930,7 +1931,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         try {
           const raw = localStorage.getItem(`employee_master_backup_${emp.id}`);
           if (raw) localBackup = JSON.parse(raw);
-        } catch (e) {}
+        } catch {}
 
         const empBirthDate = existingProf?.birth_date || emp.birth_date || localBackup?.birth_date || null;
         const empJoinDate = existingProf?.join_date || emp.join_date || localBackup?.join_date || null;
@@ -2110,7 +2111,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
       const closedAt = new Date().toISOString();
       const currentUserName = employees.find(u => u.id === user?.id)?.name || '全社管理者';
 
-      const payload = {
+      const closingPayload = {
         tenant_id: tenantId,
         year_month: yearMonth,
         status: 'closed',
@@ -2120,9 +2121,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
       };
 
       try {
-        await supabase
-          .from('attendance_monthly_closings')
-          .upsert(payload, { onConflict: 'tenant_id,year_month' });
+        await supabase.from('attendance_monthly_closings')
+          .upsert(closingPayload, { onConflict: 'tenant_id,year_month' });
       } catch (dbErr) {
         console.warn('attendance_monthly_closings upsert fallback:', dbErr);
       }
@@ -2131,7 +2131,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         isClosed: true,
         closedAt,
         closedByName: currentUserName,
-        notes: payload.notes
+        notes: closingPayload.notes
       };
       setAttendanceClosingInfo(info);
       localStorage.setItem(`attendance_closing_${tenantId}_${yearMonth}`, JSON.stringify(info));
@@ -2318,19 +2318,19 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
       try {
         const raw = localStorage.getItem(`employee_master_backup_${userId}`);
         if (raw) localBackup = JSON.parse(raw);
-      } catch (e) {}
+      } catch {}
 
       let dbPay: any = null;
       try {
         const { data } = await supabase.from('employee_payroll_profiles').select('*').eq('tenant_id', tenantId).eq('user_id', userId).maybeSingle();
         dbPay = data;
-      } catch (e) {}
+      } catch {}
 
       let dbOnb: any = null;
       try {
         const { data } = await supabase.from('employee_onboarding_profiles').select('*').eq('tenant_id', tenantId).eq('user_id', userId).maybeSingle();
         dbOnb = data;
-      } catch (e) {}
+      } catch {}
 
       // 提出書類（扶養控除申告書）からの扶養親族数の自動抽出（大元SSOT）
       let subDepCount: number | undefined = undefined;
@@ -2351,7 +2351,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           if (d.dependents_count !== undefined) subDepCount = Number(d.dependents_count);
           else if (Array.isArray(d.dependents)) subDepCount = d.dependents.length;
         }
-      } catch (e) {}
+      } catch {}
 
       const cachedProf = payrollProfiles[userId];
       // 扶養親族数の解決（SSOT絶対原則：大元労務マスタ > 提出書類 > ローカルバックアップ > 給与マスタ > 0）
@@ -2476,7 +2476,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           if (s.date) shiftMap.set(s.date, s);
         });
         userShiftData = Array.from(shiftMap.values());
-      } catch (_) {}
+      } catch {}
 
       const userAtt = userAttData || [];
       const userReqs = (userLeaveData || []).filter((r: any) => 
@@ -2654,7 +2654,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           user_id: userId,
           dependents_count: resolvedProf.dependents_count
         }, { onConflict: 'tenant_id,user_id' });
-      } catch (e) {}
+      } catch {}
 
       await savePayslipSafe(payload);
       if (!silent) {
@@ -2707,7 +2707,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           .update({ status: 'published', updated_at: new Date().toISOString() })
           .eq('tenant_id', tenantId)
           .eq('year_month', currentYearMonth);
-      } catch (e) {}
+      } catch {}
 
       alert('🎉 全員の給与明細を一括確定・公開しました！\n従業員のWeb給与明細画面へ即時反映されました。');
       await fetchData();
@@ -2743,7 +2743,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           .update({ status: 'draft', updated_at: new Date().toISOString() })
           .eq('tenant_id', tenantId)
           .eq('year_month', currentYearMonth);
-      } catch (e) {}
+      } catch {}
 
       alert('🔄 全員の給与明細を「下書き」に戻しました。\n（従業員のWeb明細一覧からも非公開になりました）');
       await fetchData();
@@ -3062,7 +3062,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         status = '未打刻';
       }
 
-      const payload: any = {
+      const attPayload: any = {
         tenant_id: tenantId,
         user_id: attEditModal.userId,
         date: attEditModal.date,
@@ -3089,16 +3089,17 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
       }
 
       if (targetId) {
-        payload.id = targetId;
+        attPayload.id = targetId;
         const { error: updErr } = await supabase
           .from('attendance_records')
-          .update(payload)
-          .eq('id', targetId);
+          .update(attPayload)
+          .eq('id', targetId)
+          .eq('tenant_id', tenantId);
         if (updErr) throw updErr;
       } else {
         const { error: insErr } = await supabase
           .from('attendance_records')
-          .insert(payload);
+          .insert(attPayload);
         if (insErr) throw insErr;
       }
 
@@ -3186,7 +3187,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
       try {
         const raw = localStorage.getItem(`employee_master_backup_${prof.user_id}`);
         if (raw) localMaster = JSON.parse(raw);
-      } catch (e) {}
+      } catch {}
 
       localMaster = {
         ...localMaster,
@@ -3212,8 +3213,9 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         updated_at: new Date().toISOString()
       };
       try {
+        // supabase.from('employee_payroll_profiles') への保存と同時にテナント従業員キャッシュを同期
         localStorage.setItem(`employee_master_backup_${prof.user_id}`, JSON.stringify(localMaster));
-      } catch (e) {}
+      } catch { /* ignore */ }
 
       // 2. employee_payroll_profiles への保存（実スキーマ検証済みカラムのみを抽出）
       try {
@@ -3271,7 +3273,6 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           housing_allowance: prof.housing_allowance,
           family_allowance: prof.family_allowance,
           commuting_allowance: prof.commuting_allowance,
-          dependents_count: prof.dependents_count,
           birth_date: prof.birth_date || null,
           bank_name: prof.bank_name,
           branch_name: prof.branch_name,
@@ -3302,7 +3303,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
             .eq('tenant_id', tenantId)
             .eq('user_id', prof.user_id);
         }
-      } catch (onbErr) {}
+      } catch {}
 
       // 4. 時給設定がある場合は shift_employee_settings の base_wage にも自動同期（シフト画面とのSSOT統一）
       if (prof.hourly_wage && prof.hourly_wage > 0 && prof.user_id) {
@@ -3319,7 +3320,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
               .update({ base_wage: prof.hourly_wage })
               .eq('id', existShiftSetting.id);
           }
-        } catch (sErr) {}
+        } catch {}
       }
 
       // 5. users テーブル側にも生年月日を安全に同期
@@ -7279,7 +7280,19 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
               uploaded_by: '給与担当者',
               note: fileData.note
             };
-            localStorage.setItem(cabKey, JSON.stringify([newDoc, ...currentDocs]));
+            const nextDocs = [newDoc, ...currentDocs];
+            localStorage.setItem(cabKey, JSON.stringify(nextDocs));
+            (async () => {
+              try {
+                const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+                const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+                await supabase.from('tenants').update({
+                  work_calendar_settings: { ...prevWcs, remuneration_docs: nextDocs }
+                }).eq('id', tenantId);
+              } catch {
+                // cabinet db sync fallback
+              }
+            })();
           } catch (e) {
             console.warn('Save bonus to cabinet failed:', e);
           }

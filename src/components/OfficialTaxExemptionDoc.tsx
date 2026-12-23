@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { Printer, Download, Eye, CheckCircle2, Loader2, Sparkles, FileText } from 'lucide-react';
 import { TAX_DOC_DEFAULT_MAP } from '../lib/taxDocCoordinates';
+import { fetchTenantDocCoordinates } from '../lib/tenantDocCoordinatesStore';
 
 interface DependentItem {
   name: string;
@@ -119,7 +120,7 @@ export const OfficialTaxExemptionDoc: React.FC<TaxExemptionDocProps> = ({ data, 
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
           const { data: profile } = await supabase
-            .from('profiles')
+            .from('users')
             .select('tenant_id')
             .eq('id', user.id)
             .maybeSingle();
@@ -206,7 +207,7 @@ export const OfficialTaxExemptionDoc: React.FC<TaxExemptionDocProps> = ({ data, 
         try {
           const loadingTask = pdfjsLib.getDocument(`/${targetYear}bun_01.pdf`);
           pdfDoc = await loadingTask.promise;
-        } catch (pdfErr) {
+        } catch {
           console.warn(`PDF for year ${targetYear} not found, falling back to 2026bun_01.pdf`);
           const fallbackTask = pdfjsLib.getDocument('/2026bun_01.pdf');
           pdfDoc = await fallbackTask.promise;
@@ -244,12 +245,7 @@ export const OfficialTaxExemptionDoc: React.FC<TaxExemptionDocProps> = ({ data, 
 
           // テナントDB設定を確認
           if (!parsed && resolvedTenantId) {
-            const { data: tenantData } = await supabase
-              .from('tenants')
-              .select('tax_doc_coordinates')
-              .eq('id', resolvedTenantId)
-              .maybeSingle();
-            parsed = tenantData?.tax_doc_coordinates || null;
+            parsed = await fetchTenantDocCoordinates(resolvedTenantId, 'tax_doc_coordinates');
           }
 
           // なければSupabase全社マスタを確認
@@ -267,7 +263,7 @@ export const OfficialTaxExemptionDoc: React.FC<TaxExemptionDocProps> = ({ data, 
               masterMap[f.id] = { x: f.x, y: f.y, fontSize: f.fontSize, pitch: f.pitch, disabled: f.disabled };
             });
           }
-        } catch (_) {}
+        } catch {}
 
         // フォールバック関数（マスター設定・プレビューと100%同一の計算式）
         const getField = (id: string) => {
@@ -602,6 +598,7 @@ export const OfficialTaxExemptionDoc: React.FC<TaxExemptionDocProps> = ({ data, 
 
     renderCanvas();
     return () => { isCancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, targetYear, resolvedTenantId]);
 
   /**
@@ -713,7 +710,7 @@ export const OfficialTaxExemptionDoc: React.FC<TaxExemptionDocProps> = ({ data, 
               if (img2.complete) done();
               else img2.onload = done;
             }
-          <\/script>
+          </script>
         </body>
       </html>
     `);

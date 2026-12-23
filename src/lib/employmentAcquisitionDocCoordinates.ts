@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { fetchTenantDocCoordinates, saveTenantDocCoordinates } from './tenantDocCoordinatesStore';
 
 // ハローワーク公式「雇用保険被保険者資格取得届（様式第2号・第6条関係）」
 // 原本マス目・OCR枠内印字の精密座標マスター定義
@@ -458,7 +459,7 @@ export function loadEmploymentAcqCoordinates(tenantId?: string): EmploymentAcqFi
   return DEFAULT_EMPLOYMENT_ACQ_FIELDS;
 }
 
-// 座標設定の保存
+// 座標設定のローカルキャッシュ保存（実DB永続化は saveEmploymentAcqCoordinatesToDb() にて実行）
 export function saveEmploymentAcqCoordinates(fields: EmploymentAcqFieldConfig[], tenantId?: string) {
   try {
     const key = tenantId ? `${STORAGE_KEY}_${tenantId}` : STORAGE_KEY;
@@ -474,7 +475,7 @@ export function resetEmploymentAcqCoordinates(tenantId?: string): EmploymentAcqF
   try {
     const key = tenantId ? `${STORAGE_KEY}_${tenantId}` : STORAGE_KEY;
     localStorage.removeItem(key);
-  } catch (err) {}
+  } catch {}
   return DEFAULT_EMPLOYMENT_ACQ_FIELDS;
 }
 
@@ -488,14 +489,7 @@ export async function fetchEmploymentAcqCoordinatesFromDb(tenantId?: string): Pr
   try {
     let saved: any = null;
     if (tenantId) {
-      const { data: tenantData } = await supabase
-        .from('tenants')
-        .select('employment_acq_doc_coordinates')
-        .eq('id', tenantId)
-        .maybeSingle();
-      if (tenantData?.employment_acq_doc_coordinates && Array.isArray(tenantData.employment_acq_doc_coordinates)) {
-        saved = tenantData.employment_acq_doc_coordinates;
-      }
+      saved = await fetchTenantDocCoordinates(tenantId, 'employment_acq_doc_coordinates');
     }
     if (!saved) {
       const { data, error } = await supabase
@@ -542,15 +536,7 @@ export async function saveEmploymentAcqCoordinatesToDb(fields: EmploymentAcqFiel
     saveEmploymentAcqCoordinates(fields, tenantId);
 
     if (tenantId) {
-      const res = await supabase
-        .from('tenants')
-        .update({ employment_acq_doc_coordinates: fields })
-        .eq('id', tenantId);
-      if (res.error) {
-        console.warn('Could not update tenant employment_acq_doc_coordinates:', res.error);
-        return false;
-      }
-      return true;
+      return await saveTenantDocCoordinates(tenantId, 'employment_acq_doc_coordinates', fields);
     }
 
     // 既存レコードを取得

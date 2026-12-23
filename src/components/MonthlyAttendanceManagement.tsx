@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { 
   Calendar, Download, ChevronLeft, ChevronRight, Users, Loader2, 
@@ -171,7 +171,7 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
         if (setRow?.closing_day) {
           resolvedClosingDay = setRow.closing_day;
         }
-      } catch (e) {}
+      } catch {}
       setClosingDaySetting(resolvedClosingDay);
 
       const { startDate, endDate } = computePeriodRange(currentMonth, resolvedClosingDay);
@@ -305,8 +305,7 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
     } catch {}
 
     try {
-      const { data } = await supabase
-        .from('attendance_monthly_closings')
+      const { data } = await supabase.from('attendance_monthly_closings')
         .select('*')
         .eq('tenant_id', tenantId)
         .eq('year_month', yearMonth)
@@ -330,7 +329,7 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
       } else {
         setClosingInfo({ isClosed: false, closedAt: null, closedByName: null, notes: '' });
       }
-    } catch (e) {
+    } catch {
       if (localInfo) setClosingInfo(localInfo);
       else setClosingInfo({ isClosed: false, closedAt: null, closedByName: null, notes: '' });
     }
@@ -368,9 +367,7 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
       };
 
       try {
-        const { error: upsertErr } = await supabase
-          .from('attendance_monthly_closings')
-          .upsert(payload, { onConflict: 'tenant_id,year_month' });
+        const { error: upsertErr } = await supabase.from('attendance_monthly_closings').upsert(payload, { onConflict: 'tenant_id,year_month' });
         if (upsertErr) {
           console.warn('attendance_monthly_closings upsert warning:', upsertErr.message);
         }
@@ -436,6 +433,7 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
   useEffect(() => {
     fetchData();
     fetchClosingStatus();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId, currentMonth]);
 
   // 申請の承認処理（打刻修正はattendance_recordsにも自動反映）
@@ -655,17 +653,17 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
   };
 
   // 従業員ごとの就業時間パターン特定ヘルパー
-  const getUserWorkPattern = (user: any) => {
+  const getUserWorkPattern = useCallback((user: any) => {
     if (!user || workPatterns.length === 0) return null;
     const deptMatch = workPatterns.find(p => p.target_department && p.target_department === user.department);
     if (deptMatch) return deptMatch;
     const globalPattern = workPatterns.find(p => !p.target_department);
     if (globalPattern) return globalPattern;
     return workPatterns[0] || null;
-  };
+  }, [workPatterns]);
 
   // 所定労働時間の優先解決ヘルパー（①当日確定シフト ➔ ②個人契約時間 ➔ ③部署パターン ➔ ④09:00〜18:00）
-  const resolveUserScheduledTime = (user: any, dateStr: string) => {
+  const resolveUserScheduledTime = useCallback((user: any, dateStr: string) => {
     const dayShift = shiftsList.find(s => s.user_id === user?.id && (s.date || s.work_date) === dateStr);
     if (dayShift && dayShift.start_time && dayShift.end_time && !dayShift.is_holiday && dayShift.shift_type !== 'holiday' && dayShift.start_time !== '00:00:00') {
       return {
@@ -702,7 +700,7 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
       breakMinutes: 60,
       dayShift
     };
-  };
+  }, [shiftsList, onboardingMap, getUserWorkPattern]);
 
   // 1人あたりの集計計算ヘルパー（現場即応 打刻丸めエンジン・給与計算SSOT連動）
   const calculateUserMonthlySummary = (user: any) => {
@@ -822,7 +820,7 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
               endTime: item.endTime
             };
           });
-        } catch (e) {}
+        } catch {}
       }
     }
 
@@ -915,7 +913,7 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
     }
 
     return rows;
-  }, [selectedUserId, users, attendanceRecords, leaveRequests, shiftsList, onboardingMap, currentMonth, workPatterns, roundingRules, periodRange, closingDaySetting]);
+  }, [selectedUserId, users, attendanceRecords, leaveRequests, resolveUserScheduledTime, currentMonth, roundingRules, periodRange, closingDaySetting]);
 
   // 打刻編集モーダルを開く
   const handleOpenEditModal = (row: any) => {

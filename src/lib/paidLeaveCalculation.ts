@@ -3,6 +3,8 @@
 // パート・アルバイト有給休暇「契約日数固定 ＆ 打刻実績逆算」ハイブリッド算定エンジン (SSOT)
 // ==============================================================================
 
+import { supabase } from './supabase';
+
 export type PaidLeaveCalcMode = 'contract_fixed' | 'actual_worked';
 
 // 労基法施行規則第24条の3 年間所定労働日数と比例付与テーブル
@@ -529,7 +531,22 @@ export const getCompanyPaidLeaveCalcMode = (tenantId?: string | null): PaidLeave
 export const saveCompanyPaidLeaveCalcMode = (tenantId: string, mode: PaidLeaveCalcMode) => {
   try {
     localStorage.setItem(`company_paid_leave_calc_mode_${tenantId}`, mode);
-  } catch {}
+  } catch {
+    // ignore storage error
+  }
+  if (tenantId) {
+    (async () => {
+      try {
+        const { data } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+        const prev = ((data?.work_calendar_settings as Record<string, any>) || {});
+        await supabase.from('tenants').update({
+          work_calendar_settings: { ...prev, company_paid_leave_calc_mode: mode }
+        }).eq('id', tenantId);
+      } catch {
+        // DB sync fallback
+      }
+    })();
+  }
 };
 
 export const getUserPaidLeaveCalcModeMap = (tenantId?: string | null): Record<string, PaidLeaveCalcMode | 'default'> => {
@@ -537,7 +554,9 @@ export const getUserPaidLeaveCalcModeMap = (tenantId?: string | null): Record<st
   try {
     const raw = localStorage.getItem(`user_paid_leave_calc_modes_${tenantId}`);
     if (raw) return JSON.parse(raw);
-  } catch {}
+  } catch {
+    // ignore parse error
+  }
   return {};
 };
 
@@ -546,5 +565,36 @@ export const saveUserPaidLeaveCalcMode = (tenantId: string, userId: string, mode
     const map = getUserPaidLeaveCalcModeMap(tenantId);
     map[userId] = mode;
     localStorage.setItem(`user_paid_leave_calc_modes_${tenantId}`, JSON.stringify(map));
-  } catch {}
+    if (tenantId) {
+      (async () => {
+        try {
+          const { data } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+          const prev = ((data?.work_calendar_settings as Record<string, any>) || {});
+          await supabase.from('tenants').update({
+            work_calendar_settings: { ...prev, user_paid_leave_calc_modes: map }
+          }).eq('id', tenantId);
+        } catch {
+          // DB sync fallback
+        }
+      })();
+    }
+  } catch {
+    // ignore storage error
+  }
+};
+
+export const syncPaidLeaveCalcModesFromDb = async (tenantId?: string | null): Promise<void> => {
+  if (!tenantId) return;
+  try {
+    const { data } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+    const wcs = ((data?.work_calendar_settings as Record<string, any>) || {});
+    if (wcs.company_paid_leave_calc_mode === 'contract_fixed' || wcs.company_paid_leave_calc_mode === 'actual_worked') {
+      localStorage.setItem(`company_paid_leave_calc_mode_${tenantId}`, wcs.company_paid_leave_calc_mode);
+    }
+    if (wcs.user_paid_leave_calc_modes && typeof wcs.user_paid_leave_calc_modes === 'object') {
+      localStorage.setItem(`user_paid_leave_calc_modes_${tenantId}`, JSON.stringify(wcs.user_paid_leave_calc_modes));
+    }
+  } catch {
+    // ignore sync error
+  }
 };

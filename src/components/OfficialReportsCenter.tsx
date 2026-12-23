@@ -7,9 +7,9 @@ import {
 import { OfficialTaxWithholdingSlipDoc } from './OfficialTaxWithholdingSlipDoc';
 import { 
   OfficialBonusPaymentReportDoc, 
-  type BonusReportEmployee, 
-  checkIfOver70 
+  type BonusReportEmployee
 } from './OfficialBonusPaymentReportDoc';
+import { checkIfOver70 } from '../lib/nenkinDateUtils';
 import { BonusPaymentReportModal } from './BonusPaymentReportModal';
 import { WageLedgerViewer } from './WageLedgerViewer';
 import { EmployeeRosterViewer } from './EmployeeRosterViewer';
@@ -155,13 +155,14 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
         allPayslips: dbPayslips
       });
       return detected.filter(c => c.isEligible).length;
-    } catch (e) {
+    } catch {
       return 0;
     }
   }, [selectedYear, selectedMonth, employees, payrollProfiles, dbPayslips]);
 
   useEffect(() => {
     fetchMasterData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId, bonusUpdateTick]);
 
 
@@ -189,7 +190,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
           if (parsedIns.employment_insurance_office_number) empNum = parsedIns.employment_insurance_office_number;
           if (parsedIns.labor_insurance_number) labNum = parsedIns.labor_insurance_number;
         }
-      } catch (e) {}
+      } catch {}
 
       setOfficeSymbol(sym);
       setOfficeNumber(num);
@@ -213,7 +214,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
         }
         const seal = localStorage.getItem(`company_seal_image_${tenantId}`);
         if (seal) comp.company_seal_url = seal;
-      } catch (e) {}
+      } catch {}
       setCompanyInfo(comp);
 
       // 2. 提出書類の取得（フリガナ・住所・生年月日等の大元SSOT）
@@ -260,7 +261,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
       try {
         const raw = localStorage.getItem(`payroll_profiles_${tenantId}`);
         if (raw) localPay = JSON.parse(raw);
-      } catch (e) {}
+      } catch {}
 
       const onboardMap = new Map((onboardProfiles || []).map(p => [p.user_id, p]));
       const payMap = new Map((payProfiles || []).map(p => [p.user_id, p]));
@@ -291,7 +292,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
         try {
           const raw = localStorage.getItem(`employee_master_backup_${u.id}`);
           if (raw) localBackup = JSON.parse(raw);
-        } catch (e) {}
+        } catch {}
 
         const kana = u.name_kana || u.nameKana || u.furigana || u.kana ||
                      ob.name_kana || ob.nameKana || ob.furigana || ob.kana ||
@@ -398,7 +399,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
           savedRow = parsed.bonusRows.find((r: any) => r.user_id === emp.id);
         }
       }
-    } catch (_) {}
+    } catch {}
 
     // 2. 指定月になければ他年月（直近）の届出保存データ
     if (!savedRow) {
@@ -419,7 +420,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
             }
           }
         }
-      } catch (_) {}
+      } catch {}
     }
 
     // 3. クラウド給与計算（賞与管理）の最新キャンペーンレコード
@@ -435,7 +436,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
           }
         }
       }
-    } catch (_) {}
+    } catch {}
 
     const isPartTime = emp.employment_type === 'part-time' || emp.salary_type === 'hourly';
 
@@ -1943,7 +1944,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
                 try {
                   const raw = localStorage.getItem(`bonus_report_${tenantId}_${targetMonthKey}`);
                   if (raw) savedMeta = JSON.parse(raw);
-                } catch (e) {}
+                } catch {}
 
                 const bonusEmployees: BonusReportEmployee[] = targetEmps
                   .map((emp, index) => {
@@ -2129,7 +2130,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
                         });
                       }
                     }
-                  } catch (_) {}
+                  } catch {}
                   for (let m = 1; m <= 12; m++) {
                     const ym = `${selectedYear}-${String(m).padStart(2, '0')}`;
                     if (!mergedPayslipsMap.has(ym)) {
@@ -2142,7 +2143,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
                             if (found) mergedPayslipsMap.set(ym, found);
                           }
                         }
-                      } catch (_) {}
+                      } catch {}
                     }
                   }
                 }
@@ -2194,7 +2195,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
                       }
                     }
                   });
-                } catch (_) {}
+                } catch {}
 
                 const hasConfirmedData = targetPayslipList.length > 0 || targetYearBonuses.length > 0;
 
@@ -2421,7 +2422,7 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
               });
             }
           });
-        } catch (_) {}
+        } catch {}
 
         return (
           <PayrollStatutoryExtraModal

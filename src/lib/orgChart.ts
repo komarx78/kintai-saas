@@ -1,3 +1,5 @@
+import { supabase } from './supabase';
+
 export interface PositionMaster {
   id: string;
   name: string;
@@ -129,9 +131,15 @@ export const savePositionsToStorage = (positions: PositionMaster[], tenantId?: s
   try {
     if (tenantId) {
       localStorage.setItem(`company_position_masters_${tenantId}`, JSON.stringify(positions));
+      localStorage.removeItem('company_position_masters');
+      (async () => {
+        try {
+          await supabase.from('tenants').update({ position_settings: positions }).eq('id', tenantId);
+        } catch {
+          // ignore DB sync error
+        }
+      })();
     }
-    // 汎用キーにも常にバックアップ保存（tenantId欠落時や別タブ参照時のセーフティネット）
-    localStorage.setItem('company_position_masters', JSON.stringify(positions));
   } catch (e) {
     console.warn('Save positions error:', e);
   }

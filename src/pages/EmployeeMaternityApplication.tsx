@@ -92,6 +92,7 @@ export default function EmployeeMaternityApplication() {
   // 初期化：認証・URLパラメータ・既存申請の読み込み
   useEffect(() => {
     initApplication();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantIdParam, userIdParam]);
 
   const initApplication = async () => {
@@ -267,7 +268,7 @@ export default function EmployeeMaternityApplication() {
               if (tId) effectiveTenantId = tId;
             }
           }
-        } catch (_) {}
+        } catch {}
       }
 
       // 氏名で users テーブルから正規UUIDを照合解決（UUID形式違反の400エラー完全防止）
@@ -282,7 +283,7 @@ export default function EmployeeMaternityApplication() {
           if (matchedUser?.id) {
             effectiveUserId = matchedUser.id;
           }
-        } catch (_) {}
+        } catch {}
       }
 
       // 住民税立替スケジュール自動生成（SSOT連動）

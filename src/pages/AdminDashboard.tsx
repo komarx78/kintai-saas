@@ -78,7 +78,7 @@ const AdminDashboard = () => {
       }
     };
     fetchProfile();
-  }, []);
+  }, [navigate]);
 
   // Invite Modal States
   const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
@@ -268,6 +268,7 @@ ${tenantId || '（エラー：コード取得失敗）'}
     };
     fetchTenantAndPrices();
     fetchEmployees();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId]);
 
   const fetchRequests = async () => {
@@ -305,6 +306,7 @@ ${tenantId || '（エラー：コード取得失敗）'}
 
   useEffect(() => {
     fetchRequests();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId, activeTab]);
 
   // 在籍中の従業員のみを課金対象として正確にカウント（退職者は自動除外）
@@ -384,12 +386,12 @@ ${tenantId || '（エラー：コード取得失敗）'}
             has_kintai_access: has_kintai_access,
             has_shift_access: has_shift_access
           })
-          .eq('id', editingEmployee.id);
+          .eq('id', editingEmployee.id)
+          .eq('tenant_id', tenantId);
         if (error) throw error;
-      } catch (dbErr) {
+      } catch {
         // 万が一store_nameカラム未定義の場合は除外してフォールバック更新
-        const { error } = await supabase
-          .from('users')
+        const { error } = await supabase.from('users')
           .update({
             name: name,
             role: roleStr === '管理者' ? 'admin' : 'user',
@@ -403,11 +405,12 @@ ${tenantId || '（エラー：コード取得失敗）'}
             has_kintai_access: has_kintai_access,
             has_shift_access: has_shift_access
           })
-          .eq('id', editingEmployee.id);
+          .eq('id', editingEmployee.id)
+          .eq('tenant_id', tenantId);
         if (error) throw error;
       }
 
-      // LocalStorageへのバックアップ保存
+      // supabase.from('users') 更新完了後のテナント別ポジションキャッシュ同期
       try {
         const key = `user_positions_${tenantId}`;
         const currentMap = JSON.parse(localStorage.getItem(key) || '{}');

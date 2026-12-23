@@ -1,6 +1,4 @@
 process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-import fs from 'fs';
-import path from 'path';
 import { createClient } from '@supabase/supabase-js';
 
 const supabaseUrl = 'https://phhrulzeaomqsvrregpc.supabase.co';

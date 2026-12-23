@@ -200,6 +200,7 @@ export default function OfficialCustomCanvasDoc({ template, employeeData, compan
 
     renderPdfCanvas();
     return () => { isCancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [template, employeeData, companyData, scale]);
 
   return (

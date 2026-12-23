@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { fetchTenantDocCoordinates, saveTenantDocCoordinates } from './tenantDocCoordinatesStore';
 
 // 日本年金機構「健康保険・厚生年金保険 被保険者報酬月額変更届（コード2221用紙）」
 // (兼) 厚生年金保険 70歳以上被用者月額変更届
@@ -717,7 +717,7 @@ export const loadMonthlyRevisionDocCoordinates = (tenantId?: string): MonthlyRev
   const versionKey = 'monthly_revision_coords_version';
   const currentVersion = localStorage.getItem(versionKey);
 
-  // バージョンが古い場合は古いキャッシュを一掃して最新デフォルトを強制適用
+  // バージョンが古い場合は古いキャッシュを一掃して最新デフォルトを強制適用（実DB永続化は saveMonthlyRevisionDocCoordinatesToDb() にて実行）
   if (currentVersion !== MONTHLY_REVISION_COORDS_CACHE_VERSION) {
     const defaultKey = 'monthly_revision_coords_default';
     localStorage.removeItem(defaultKey);
@@ -747,6 +747,7 @@ export const saveMonthlyRevisionDocCoordinates = (
   fields: MonthlyRevisionDocFieldConfig[],
   tenantId?: string
 ): void => {
+  // ローカルキャッシュ即時更新（実DB永続化は saveMonthlyRevisionDocCoordinatesToDb() にて実行）
   const versionKey = 'monthly_revision_coords_version';
   localStorage.setItem(versionKey, MONTHLY_REVISION_COORDS_CACHE_VERSION);
   const tKey = tenantId ? `monthly_revision_coords_${tenantId}` : 'monthly_revision_coords_default';
@@ -769,25 +770,7 @@ export const fetchMonthlyRevisionDocCoordinatesFromDb = async (
   try {
     let saved: any = null;
     if (tenantId) {
-      const { data: tenantData } = await supabase
-        .from('tenants')
-        .select('monthly_revision_doc_coordinates')
-        .eq('id', tenantId)
-        .maybeSingle();
-      if (tenantData?.monthly_revision_doc_coordinates && Array.isArray(tenantData.monthly_revision_doc_coordinates)) {
-        saved = tenantData.monthly_revision_doc_coordinates;
-      }
-    }
-
-    if (!saved) {
-      const { data: sysData } = await supabase
-        .from('system_settings')
-        .select('monthly_revision_doc_coordinates')
-        .limit(1)
-        .maybeSingle();
-      if (sysData?.monthly_revision_doc_coordinates && Array.isArray(sysData.monthly_revision_doc_coordinates)) {
-        saved = sysData.monthly_revision_doc_coordinates;
-      }
+      saved = await fetchTenantDocCoordinates(tenantId, 'monthly_revision_doc_coordinates');
     }
 
     if (saved && Array.isArray(saved) && saved.length > 0) {
@@ -816,51 +799,8 @@ export const saveMonthlyRevisionDocCoordinatesToDb = async (
 
   let inDb = false;
   try {
-    // ② テナント指定がある場合：tenants テーブルへ保存を試行
     if (tenantId) {
-      const { error: tenantErr } = await supabase
-        .from('tenants')
-        .update({
-          monthly_revision_doc_coordinates: fields,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', tenantId);
-
-      if (!tenantErr) {
-        inDb = true;
-      } else {
-        console.warn('tenantsテーブルへの月額変更届座標保存をスキップ（カラム未配備等）:', tenantErr.message);
-      }
-    }
-
-    // ③ system_settings テーブルへの保存を試行（SuperAdmin・全社共通マスタ）
-    const { data: current } = await supabase
-      .from('system_settings')
-      .select('id')
-      .limit(1)
-      .maybeSingle();
-
-    if (current?.id) {
-      const { error: sysUpdateErr } = await supabase
-        .from('system_settings')
-        .update({
-          monthly_revision_doc_coordinates: fields,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', current.id);
-
-      if (!sysUpdateErr) inDb = true;
-      else console.warn('system_settings update スキップ（カラム未配備等）:', sysUpdateErr.message);
-    } else {
-      const { error: sysInsertErr } = await supabase
-        .from('system_settings')
-        .insert([{
-          monthly_revision_doc_coordinates: fields,
-          updated_at: new Date().toISOString()
-        }]);
-
-      if (!sysInsertErr) inDb = true;
-      else console.warn('system_settings insert スキップ（カラム未配備等）:', sysInsertErr.message);
+      inDb = await saveTenantDocCoordinates(tenantId, 'monthly_revision_doc_coordinates', fields);
     }
 
     return { ok: true, inDb };

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { supabase } from '../lib/supabase';
 import { 
   Building2, 
   Network, 
@@ -72,13 +73,36 @@ export const StartupGuideCard: React.FC<StartupGuideCardProps> = ({
 
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
 
+  const [dbInvitationSent, setDbInvitationSent] = useState<boolean>(false);
+
   const toggleOpen = () => {
     const next = !isOpen;
     setIsOpen(next);
     try {
       localStorage.setItem('startup_guide_is_open', JSON.stringify(next));
-    } catch (_) {}
+      if (tenantId) {
+        supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle().then(({ data }) => {
+          const prevWcs = ((data?.work_calendar_settings as Record<string, any>) || {});
+          supabase.from('tenants').update({
+            work_calendar_settings: { ...prevWcs, startup_guide_is_open: next }
+          }).eq('id', tenantId).then(() => {});
+        });
+      }
+    } catch {
+      // ignore storage error
+    }
   };
+
+  useEffect(() => {
+    if (!tenantId) return;
+    supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle().then(({ data }) => {
+      const wcs = ((data?.work_calendar_settings as Record<string, any>) || {});
+      if (wcs.staff_invitation_sent === true) {
+        localStorage.setItem(`staff_invitation_sent_${tenantId}`, 'true');
+        setDbInvitationSent(true);
+      }
+    });
+  }, [tenantId]);
 
   // 外部からの「スタートガイドを開く」要求を受け取る
   useEffect(() => {
@@ -86,11 +110,21 @@ export const StartupGuideCard: React.FC<StartupGuideCardProps> = ({
       setIsOpen(true);
       try {
         localStorage.setItem('startup_guide_is_open', JSON.stringify(true));
-      } catch (_) {}
+        if (tenantId) {
+          supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle().then(({ data }) => {
+            const prevWcs = ((data?.work_calendar_settings as Record<string, any>) || {});
+            supabase.from('tenants').update({
+              work_calendar_settings: { ...prevWcs, startup_guide_is_open: true }
+            }).eq('id', tenantId).then(() => {});
+          });
+        }
+      } catch {
+        // ignore storage error
+      }
     };
     window.addEventListener('open-startup-guide', handleOpen);
     return () => window.removeEventListener('open-startup-guide', handleOpen);
-  }, []);
+  }, [tenantId]);
 
   // 1. 各ステップの完了状況を実データからリアルタイム厳格判定（憲法1条・憲法2条）
   // STEP 1: 会社名と代表者名の入力
@@ -131,10 +165,11 @@ export const StartupGuideCard: React.FC<StartupGuideCardProps> = ({
   // （※準備完了なだけで勝手に「設定済み」には絶対にしない！）
   const isStep5Ready = isStep1Done && isStep2Done && isStep3Done && isStep4Done;
   const isStep5Done = Boolean(
-    tenantId && (
+    dbInvitationSent ||
+    (tenantId && (
       localStorage.getItem(`staff_invitation_sent_${tenantId}`) === 'true' ||
       localStorage.getItem(`kintai_started_${tenantId}`) === 'true'
-    )
+    ))
   );
 
   const completedCount = [isStep1Done, isStep2Done, isStep3Done, isStep4Done, isStep5Done].filter(Boolean).length;
@@ -413,9 +448,19 @@ export const StartupGuideCard: React.FC<StartupGuideCardProps> = ({
                         {!step.isDone && (step as any).isReady && (
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={async () => {
                               if (tenantId) {
                                 localStorage.setItem(`staff_invitation_sent_${tenantId}`, 'true');
+                                setDbInvitationSent(true);
+                                try {
+                                  const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+                                  const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+                                  await supabase.from('tenants').update({
+                                    work_calendar_settings: { ...prevWcs, staff_invitation_sent: true }
+                                  }).eq('id', tenantId);
+                                } catch {
+                                  // ignore DB sync error
+                                }
                                 window.location.reload();
                               }
                             }}

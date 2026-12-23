@@ -56,7 +56,7 @@ async function getLineProfile(lineUserId: string, accessToken: string): Promise<
       const data = await res.json();
       return { displayName: data.displayName, pictureUrl: data.pictureUrl };
     }
-  } catch (e) {}
+  } catch {}
   return {};
 }
 

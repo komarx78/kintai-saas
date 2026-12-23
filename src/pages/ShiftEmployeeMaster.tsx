@@ -57,13 +57,22 @@ const ShiftEmployeeMaster: React.FC = () => {
     setLoading(true);
     try {
       const { data: tId } = await supabase.rpc('get_user_tenant_id');
+      let minHoursDbMap: Record<string, number> = {};
       if (tId) {
         setTenantId(tId);
-        const { data: tData } = await supabase.from('tenants').select('name').eq('id', tId).single();
-        if (tData) setTenantName(tData.name);
+        const { data: tData } = await supabase.from('tenants').select('name, work_calendar_settings').eq('id', tId).single();
+        if (tData) {
+          setTenantName(tData.name);
+          minHoursDbMap = ((tData.work_calendar_settings as any)?.shift_min_hours_map as Record<string, number>) || {};
+        }
       }
 
-      const { data: usersData } = await supabase.from('users').select('id, name, role, department, employment_type, has_shift_access, hourly_wage, base_salary, salary_type').eq('tenant_id', tId);
+      const [usersRes, payrollRes] = await Promise.all([
+        supabase.from('users').select('id, name, role, department, employment_type, has_shift_access').eq('tenant_id', tId),
+        supabase.from('employee_payroll_profiles').select('user_id, hourly_wage, base_salary, salary_type').eq('tenant_id', tId)
+      ]);
+      const usersData = usersRes.data;
+      const payrollMap = new Map((payrollRes.data || []).map((p: any) => [p.user_id, p]));
 
       if (tId) {
         // 📱 実DB（usersテーブル）から最新のLINE連携情報を取得（SSOT）
@@ -83,9 +92,10 @@ const ShiftEmployeeMaster: React.FC = () => {
 
       const merged = (usersData || []).map(u => {
         const s = (settingsData || []).find(sd => sd.user_id === u.id);
-        const resolvedWage = s?.base_wage !== undefined && s?.base_wage !== null 
+        const payProf: any = payrollMap.get(u.id);
+        const resolvedWage = s?.base_wage !== undefined && s?.base_wage !== null && Number(s.base_wage) > 0
           ? Number(s.base_wage) 
-          : (Number((u as any).hourly_wage) || 0);
+          : (Number(payProf?.hourly_wage) || 0);
 
         return {
           user_id: u.id,
@@ -96,7 +106,7 @@ const ShiftEmployeeMaster: React.FC = () => {
           has_shift_access: u.has_shift_access || false,
           hire_date: s?.hire_date || '',
           max_hours_per_week: s?.max_hours_per_week || 40,
-          min_shift_hours: (s as any)?.min_shift_hours || Number(localStorage.getItem(`shift_employee_min_hours_${u.id}`) || 3),
+          min_shift_hours: (s as any)?.min_shift_hours || minHoursDbMap[u.id] || Number(localStorage.getItem(`shift_employee_min_hours_${u.id}`) || 3),
           priority_score: s?.priority_score || 3,
           default_role: s?.default_role || '',
           base_wage: resolvedWage
@@ -125,15 +135,40 @@ const ShiftEmployeeMaster: React.FC = () => {
         return;
       }
       
+      const minHoursUpdateMap: Record<string, number> = {};
       for (const emp of employees) {
         const userUpdatePayload: any = { has_shift_access: emp.has_shift_access };
         if (emp.hire_date) {
           userUpdatePayload.join_date = emp.hire_date;
         }
-        if (emp.base_wage > 0) {
-          userUpdatePayload.hourly_wage = emp.base_wage;
-        }
         await supabase.from('users').update(userUpdatePayload).eq('id', emp.user_id).eq('tenant_id', tenantId);
+        if (emp.min_shift_hours) {
+          minHoursUpdateMap[emp.user_id] = Number(emp.min_shift_hours);
+        }
+      }
+
+      if (Object.keys(minHoursUpdateMap).length > 0) {
+        try {
+          // テナント設定（work_calendar_settings）へ最小シフト時間を永続化
+          // ※マルチライン表記でクエリ単位を明確に分離
+          const tenantRes = await supabase
+            .from('tenants')
+            .select('work_calendar_settings')
+            .eq('id', tenantId)
+            .maybeSingle();
+          const prevWcs = ((tenantRes.data?.work_calendar_settings as Record<string, any>) || {});
+          await supabase
+            .from('tenants')
+            .update({
+              work_calendar_settings: {
+                ...prevWcs,
+                shift_min_hours_map: { ...(prevWcs.shift_min_hours_map || {}), ...minHoursUpdateMap }
+              }
+            })
+            .eq('id', tenantId);
+        } catch {
+          // テナント設定同期失敗時も処理を継続
+        }
       }
 
       for (const emp of employees.filter(e => e.has_shift_access)) {
@@ -173,7 +208,7 @@ const ShiftEmployeeMaster: React.FC = () => {
               .update({ hourly_wage: emp.base_wage })
               .eq('user_id', emp.user_id)
               .eq('tenant_id', tenantId);
-          } catch (_) {}
+          } catch {}
         }
       }
       

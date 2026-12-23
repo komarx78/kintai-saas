@@ -133,7 +133,7 @@ export const LineLinkModal: React.FC<LineLinkModalProps> = ({
             onLinkedSuccess();
           }
         }
-      } catch (_) {}
+      } catch {}
     }, 2500);
 
     return () => {

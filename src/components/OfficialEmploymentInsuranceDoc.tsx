@@ -140,6 +140,7 @@ export const OfficialEmploymentInsuranceDoc: React.FC<OfficialEmploymentInsuranc
     if (currentEmployee && currentEmployee.id !== selectedEmployeeId) {
       onSelectEmployee(currentEmployee.id);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentEmployee?.id, selectedEmployeeId, onSelectEmployee]);
 
   const handlePrint = () => {

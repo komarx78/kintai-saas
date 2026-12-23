@@ -1,3 +1,5 @@
+import { supabase } from './supabase';
+
 export interface OnboardingWorkflowStep {
   id: string;
   step_number: number;
@@ -152,9 +154,40 @@ export const saveWorkflowStepsToStorage = (steps: OnboardingWorkflowStep[], tena
   try {
     if (tenantId) {
       localStorage.setItem(`onboarding_workflow_steps_${tenantId}`, JSON.stringify(steps));
+      (async () => {
+        try {
+          const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+          const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+          await supabase.from('tenants').update({
+            work_calendar_settings: { ...prevWcs, onboarding_workflow_steps: steps }
+          }).eq('id', tenantId);
+        } catch {
+          // ignore DB sync error
+        }
+      })();
     }
     localStorage.removeItem('onboarding_workflow_steps');
   } catch (e) {
     console.warn('Save onboarding steps error:', e);
   }
+};
+
+export const fetchWorkflowStepsFromDb = async (tenantId?: string | null): Promise<OnboardingWorkflowStep[]> => {
+  if (!tenantId) return getWorkflowStepsFromStorage(tenantId);
+  try {
+    const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+    const wcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+    if (Array.isArray(wcs.onboarding_workflow_steps) && wcs.onboarding_workflow_steps.length > 0) {
+      const normalized = wcs.onboarding_workflow_steps.map((s: OnboardingWorkflowStep) => ({
+        ...s,
+        documents: s.documents && s.documents.length > 0 ? s.documents : getStepDefaultDocuments(s),
+        action_tags: s.action_tags && s.action_tags.length > 0 ? s.action_tags : getStepDefaultActionTags(s)
+      }));
+      localStorage.setItem(`onboarding_workflow_steps_${tenantId}`, JSON.stringify(normalized));
+      return normalized;
+    }
+  } catch {
+    // fallback to local
+  }
+  return getWorkflowStepsFromStorage(tenantId);
 };

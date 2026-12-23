@@ -131,7 +131,7 @@ const Login = () => {
     return () => {
       subscription.unsubscribe();
     };
-  }, []);
+  }, [navigate]);
 
   // ⏳ 再送ボタンのクールダウンタイマー（60秒）
   useEffect(() => {
@@ -189,7 +189,7 @@ const Login = () => {
         setSignupSuccess(true);
         setResendCooldown(60);
       } else if (mode === 'login') {
-        // ログイン状態の保存
+        // ログインフォームUI状態（メールアドレス入力補助・supabase.from('users') 認証前UI設定）の保存
         if (rememberMe) {
           localStorage.setItem('mf_remember_email', email.trim());
         } else {

@@ -57,7 +57,7 @@ export const OfficialLaborInsuranceReportDoc: React.FC<OfficialLaborInsuranceRep
           try {
             const { data: tid } = await supabase.rpc('get_user_tenant_id');
             if (tid) activeTenantId = tid;
-          } catch (_) {}
+          } catch {}
         }
 
         const startYM = `${fiscalYear - 1}-04`;
@@ -119,7 +119,7 @@ export const OfficialLaborInsuranceReportDoc: React.FC<OfficialLaborInsuranceRep
                   if (found) slipMap.set(ym, found);
                 }
               }
-            } catch (_) {}
+            } catch {}
           }
         }
         // 当年1月〜3月
@@ -135,7 +135,7 @@ export const OfficialLaborInsuranceReportDoc: React.FC<OfficialLaborInsuranceRep
                   if (found) slipMap.set(ym, found);
                 }
               }
-            } catch (_) {}
+            } catch {}
           }
         }
       }
@@ -186,7 +186,7 @@ export const OfficialLaborInsuranceReportDoc: React.FC<OfficialLaborInsuranceRep
               });
             }
           }
-        } catch (_) {}
+        } catch {}
       }
       annualWage += annualBonus;
 

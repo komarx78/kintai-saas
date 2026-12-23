@@ -164,6 +164,7 @@ export default function StaffLineLinkPage() {
     return () => {
       isMounted = false;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId, selectedUserId]);
 
   // 2. リアルタイム完了検知（ポーリング：LINE送信後1〜2秒で自動切り替え）
@@ -186,7 +187,7 @@ export default function StaffLineLinkPage() {
           setLineDisplayName(user.line_display_name || '連携完了済アカウント');
           if (pollTimerRef.current) clearInterval(pollTimerRef.current);
         }
-      } catch (_) {}
+      } catch {}
     }, 2500);
 
     return () => {

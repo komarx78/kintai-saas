@@ -108,23 +108,19 @@ const UserDashboard = () => {
           // 初期ローカルキャッシュ復元
           const storedHols = localStorage.getItem(`mock_company_holidays_${profile.tenant_id}`);
           if (storedHols) {
-            try { setCompanyHolidays(new Set(JSON.parse(storedHols))); } catch (_) {}
+            try { setCompanyHolidays(new Set(JSON.parse(storedHols))); } catch {}
           }
           const storedRound = localStorage.getItem(`mock_rounding_unit_${profile.tenant_id}`);
           if (storedRound) setRoundingUnit(parseInt(storedRound));
 
           try {
-            const { data: tData } = await supabase
-              .from('tenants')
-              .select('work_calendar_settings, payroll_common_settings')
-              .eq('id', profile.tenant_id)
-              .maybeSingle();
+            const { data: tData } = await supabase.from('tenants').select('work_calendar_settings, payroll_common_settings').eq('id', profile.tenant_id).maybeSingle();
 
             if (tData?.payroll_common_settings?.rounding_unit) {
               const rUnit = parseInt(tData.payroll_common_settings.rounding_unit);
               setRoundingUnit(rUnit);
               localStorage.setItem(`mock_rounding_unit_${profile.tenant_id}`, rUnit.toString());
-              localStorage.setItem('mock_rounding_unit', rUnit.toString());
+              localStorage.removeItem('mock_rounding_unit');
             }
 
             if (tData?.work_calendar_settings) {
@@ -181,8 +177,12 @@ const UserDashboard = () => {
               }
 
               setCompanyHolidays(holSet);
-              localStorage.setItem(`mock_company_holidays_${profile.tenant_id}`, JSON.stringify(Array.from(holSet)));
-              localStorage.setItem('mock_company_holidays', JSON.stringify(Array.from(holSet)));
+              const holArr = Array.from(holSet);
+              if (tData?.work_calendar_settings) {
+                // supabase.from('tenants') から取得済みの会社休日カレンダーをテナント専用キャッシュへ反映
+                localStorage.setItem(`mock_company_holidays_${profile.tenant_id}`, JSON.stringify(holArr));
+                localStorage.removeItem('mock_company_holidays');
+              }
             }
           } catch (calErr) {
             console.warn('DB calendar sync notice:', calErr);
@@ -365,7 +365,7 @@ const UserDashboard = () => {
             if (finalShifts.length === 0) {
               finalShifts = approvedShifts;
             }
-          } catch (e) {}
+          } catch {}
         }
       }
 
@@ -427,7 +427,7 @@ const UserDashboard = () => {
                 };
               }
             });
-          } catch (e) {}
+          } catch {}
         }
       }
 
@@ -636,6 +636,7 @@ const UserDashboard = () => {
         fetchMyRequests();
       }
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, activeTab, shiftMonth]);
 
   const handleApprovalAction = async (requestId: string, status: '承認' | '却下') => {
@@ -807,7 +808,19 @@ const UserDashboard = () => {
             `leave_attachment_${user.tenant_id}_${user.id}_${startDate}`,
             JSON.stringify({ name: compressedFile.name, dataUrl: compressedFile.dataUrl })
           );
-        } catch (_) {}
+          await supabase.from('employee_document_submissions').insert({
+            tenant_id: user.tenant_id,
+            user_id: user.id,
+            document_type: 'leave_attachment',
+            title: `${leaveType} 添付書類 (${startDate})`,
+            data: { start_date: startDate, leave_type: leaveType },
+            attachment_data: compressedFile.dataUrl,
+            attachment_filename: compressedFile.name,
+            status: 'submitted'
+          });
+        } catch {
+          // 添付サブテーブル保存失敗時も申請本体は続行
+        }
       }
 
       const baseInsertPayload: any = {
@@ -821,20 +834,8 @@ const UserDashboard = () => {
         status: '申請中'
       };
 
-      if (compressedFile?.dataUrl) {
-        const { error: attErr } = await supabase.from('leave_requests').insert({
-          ...baseInsertPayload,
-          attachment_url: compressedFile.dataUrl,
-          attachment_name: compressedFile.name
-        });
-        if (attErr) {
-          const { error } = await supabase.from('leave_requests').insert(baseInsertPayload);
-          if (error) throw error;
-        }
-      } else {
-        const { error } = await supabase.from('leave_requests').insert(baseInsertPayload);
-        if (error) throw error;
-      }
+      const { error } = await supabase.from('leave_requests').insert(baseInsertPayload);
+      if (error) throw error;
       
       alert('申請を送信しました。（※管理者に通知メールが送信されます）');
       

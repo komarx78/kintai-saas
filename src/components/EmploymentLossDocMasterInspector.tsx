@@ -42,7 +42,7 @@ export const EmploymentLossDocMasterInspector: React.FC<EmploymentLossDocMasterI
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
           const { data: profile } = await supabase
-            .from('profiles')
+            .from('users')
             .select('tenant_id')
             .eq('id', user.id)
             .maybeSingle();

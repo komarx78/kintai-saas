@@ -565,7 +565,7 @@ export default function EmployeeOnboardingWelcome() {
         try {
           const { data: rpcTId } = await supabase.rpc('get_user_tenant_id');
           if (rpcTId) effectiveTenantId = rpcTId;
-        } catch (_) {}
+        } catch {}
       }
 
       let userId = user?.id || (urlUserId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(urlUserId) ? urlUserId : null);
@@ -579,7 +579,7 @@ export default function EmployeeOnboardingWelcome() {
             .eq('email', basicData.email.trim())
             .maybeSingle();
           if (matchedByEmail?.id) userId = matchedByEmail.id;
-        } catch (_) {}
+        } catch {}
       }
 
       if (!userId && effectiveTenantId && basicData.name) {
@@ -591,7 +591,7 @@ export default function EmployeeOnboardingWelcome() {
             .eq('name', basicData.name.trim())
             .maybeSingle();
           if (matchedUser?.id) userId = matchedUser.id;
-        } catch (_) {}
+        } catch {}
       }
 
       if (!userId) {
@@ -774,7 +774,6 @@ export default function EmployeeOnboardingWelcome() {
           name: basicData.name,
           email: (basicData.email && basicData.email.trim()) ? basicData.email.trim() : `emp_${Date.now()}@sample.local`,
           role: 'user',
-          status: 'onboarding',
           name_kana: basicData.nameKana || null,
           birth_date: basicData.birthDate || null,
           address: basicData.address || null,
@@ -794,7 +793,7 @@ export default function EmployeeOnboardingWelcome() {
             postal_code: basicData.postalCode || null,
             phone: basicData.phoneNumber || null,
             ...(basicData.email && basicData.email.trim() ? { email: basicData.email.trim() } : {})
-          }).eq('id', userId);
+          }).eq('id', userId).eq('tenant_id', effectiveTenantId);
         }
       } catch (uSyncErr) {
         console.warn('users table name_kana sync note:', uSyncErr);
@@ -856,7 +855,7 @@ export default function EmployeeOnboardingWelcome() {
           setLineDisplayNameOnb(user.line_display_name || '連携完了済アカウント');
           clearInterval(timer);
         }
-      } catch (_) {}
+      } catch {}
     }, 2500);
 
     return () => {

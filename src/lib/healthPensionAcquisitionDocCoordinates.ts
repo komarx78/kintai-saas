@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { fetchTenantDocCoordinates, saveTenantDocCoordinates } from './tenantDocCoordinatesStore';
 
 // 日本年金機構 / 全国健康保険協会 公式
 // 「健康保険・厚生年金保険 被保険者資格取得届（70歳以上被用者該当届 / 様式コード 2200）」
@@ -847,11 +848,11 @@ export function loadHealthPensionAcqCoordinates(tenantId?: string): HealthPensio
 export function resetHealthPensionAcqCoordinates(tenantId?: string): HealthPensionAcqFieldConfig[] {
   try {
     localStorage.removeItem(getStorageKey(tenantId));
-  } catch (e) {}
+  } catch {}
   return DEFAULT_HEALTH_PENSION_ACQ_FIELDS;
 }
 
-// 座標をローカルストレージに保存
+// 座標をローカルストレージキャッシュに保存（実DB永続化は saveHealthPensionAcqCoordinatesToDb() にて実行）
 export function saveHealthPensionAcqCoordinates(fields: HealthPensionAcqFieldConfig[], tenantId?: string) {
   try {
     localStorage.setItem(getStorageKey(tenantId), JSON.stringify(fields));
@@ -873,14 +874,7 @@ export async function fetchHealthPensionAcqCoordinatesFromDb(tenantId?: string):
   try {
     let saved: any = null;
     if (tenantId) {
-      const { data: tenantData } = await supabase
-        .from('tenants')
-        .select('health_pension_acq_doc_coordinates')
-        .eq('id', tenantId)
-        .maybeSingle();
-      if (tenantData?.health_pension_acq_doc_coordinates && Array.isArray(tenantData.health_pension_acq_doc_coordinates)) {
-        saved = tenantData.health_pension_acq_doc_coordinates;
-      }
+      saved = await fetchTenantDocCoordinates(tenantId, 'health_pension_acq_doc_coordinates');
     }
     if (!saved) {
       const { data } = await supabase
@@ -908,15 +902,7 @@ export async function saveHealthPensionAcqCoordinatesToDb(fields: HealthPensionA
     broadcastHealthPensionAcqCoordinates(fields, tenantId);
 
     if (tenantId) {
-      const res = await supabase
-        .from('tenants')
-        .update({ health_pension_acq_doc_coordinates: fields })
-        .eq('id', tenantId);
-      if (res.error) {
-        console.warn('Could not update tenant health_pension_acq_doc_coordinates:', res.error);
-        return false;
-      }
-      return true;
+      return await saveTenantDocCoordinates(tenantId, 'health_pension_acq_doc_coordinates', fields);
     }
 
     const { data: current } = await supabase

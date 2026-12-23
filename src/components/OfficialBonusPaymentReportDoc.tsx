@@ -51,56 +51,7 @@ export interface BonusPaymentReportDocProps {
   tenantId?: string;
 }
 
-/**
- * 生年月日を年金機構公式元号コード（元号数字-YYMMDD）に変換
- * 元号: 1.明治 3.大正 5.昭和 7.平成 9.令和
- * 例: 1988-05-03 (昭和63年5月3日) -> '5-630503'
- * 例: 1993-10-20 (平成5年10月20日) -> '7-051020'
- * 例: 2020-01-15 (令和2年1月15日) -> '9-020115'
- */
-export const formatNenkinBirthDate = (birthDateStr?: string): string => {
-  if (!birthDateStr) return '';
-  const parts = birthDateStr.split('-');
-  if (parts.length !== 3) return birthDateStr;
-  const y = parseInt(parts[0], 10);
-  const m = parseInt(parts[1], 10);
-  const d = parseInt(parts[2], 10);
-  if (isNaN(y) || isNaN(m) || isNaN(d)) return birthDateStr;
-
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const mmdd = `${pad(m)}${pad(d)}`;
-
-  if (y >= 2019) {
-    const eraY = y - 2018;
-    return `9-${pad(eraY)}${mmdd}`;
-  } else if (y >= 1989) {
-    const eraY = y - 1988;
-    return `7-${pad(eraY)}${mmdd}`;
-  } else if (y >= 1926) {
-    const eraY = y - 1925;
-    return `5-${pad(eraY)}${mmdd}`;
-  } else if (y >= 1912) {
-    const eraY = y - 1911;
-    return `3-${pad(eraY)}${mmdd}`;
-  } else {
-    const eraY = y - 1867;
-    return `1-${pad(eraY)}${mmdd}`;
-  }
-};
-
-/**
- * 支払日時点で満70歳以上かどうかを判定
- */
-export const checkIfOver70 = (birthDateStr?: string, paymentDateStr?: string): boolean => {
-  if (!birthDateStr || !paymentDateStr) return false;
-  const birth = new Date(birthDateStr);
-  const pay = new Date(paymentDateStr);
-  if (isNaN(birth.getTime()) || isNaN(pay.getTime())) return false;
-
-  // 満70歳到達日 ＝ 70年後の誕生日の前日（明治35年法律第50号・厚生年金保険法第9条・第14条）
-  const age70Reached = new Date(birth.getFullYear() + 70, birth.getMonth(), birth.getDate() - 1);
-  return pay.getTime() >= age70Reached.getTime();
-};
+import { formatNenkinBirthDate, checkIfOver70 } from '../lib/nenkinDateUtils';
 
 /**
  * 日付から元号・年・月・日を分解（提出日・支払日用）

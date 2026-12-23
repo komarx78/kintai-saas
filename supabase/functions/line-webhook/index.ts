@@ -1,7 +1,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const RAKUMARU_CHANNEL_SECRET = Deno.env.get("LINE_CHANNEL_SECRET") || "c1a3ff8ae39ff4951cd69eb3b1b96d81";
+const _RAKUMARU_CHANNEL_SECRET = Deno.env.get("LINE_CHANNEL_SECRET") || "c1a3ff8ae39ff4951cd69eb3b1b96d81";
 const RAKUMARU_CHANNEL_ACCESS_TOKEN = Deno.env.get("LINE_CHANNEL_ACCESS_TOKEN") || "fGqeLsJrOA06OQPgvm8DcmWI4kPwHg8Jw4fGr4Wb8vsns8CbKG/Pg/2llBsFQL205UM6tfmXrOF2C+ZpIN6/JHdhOQur8Rt8eGchRIclLN3DkEIuzl8Qq1RHoCq8NCfTMqF27v6OYkm5gTe3EVRzkAdB04t89/1O/w1cDnyilFU=";
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "https://phhrulzeaomqsvrregpc.supabase.co";

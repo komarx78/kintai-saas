@@ -122,11 +122,7 @@ export const fetchCustomDocTemplates = async (tenantId?: string): Promise<Custom
     let list = getCustomDocTemplatesFromStorage(tenantId);
     try {
       // 1. 対象テナント専用のカスタム帳票を取得（tenants SSOT）
-      const { data: tData, error: tErr } = await supabase
-        .from('tenants')
-        .select('custom_doc_templates')
-        .eq('id', tenantId)
-        .maybeSingle();
+      const { data: tData, error: tErr } = await supabase.from('tenants').select('custom_doc_templates').eq('id', tenantId).maybeSingle();
 
       if (!tErr && tData?.custom_doc_templates && Array.isArray(tData.custom_doc_templates) && tData.custom_doc_templates.length > 0) {
         list = tData.custom_doc_templates.map((t: CustomDocTemplate) => ({ ...t, tenant_id: tenantId }));
@@ -136,11 +132,7 @@ export const fetchCustomDocTemplates = async (tenantId?: string): Promise<Custom
 
       // 2. テナント独自帳票が未登録の場合、システム公式プリセット（is_system_preset === true）のみを取得許可
       try {
-        const { data: sData } = await supabase
-          .from('system_settings')
-          .select('custom_doc_templates')
-          .limit(1)
-          .maybeSingle();
+        const { data: sData } = await supabase.from('system_settings').select('custom_doc_templates').limit(1).maybeSingle();
 
         if (sData?.custom_doc_templates && Array.isArray(sData.custom_doc_templates)) {
           const presetsOnly = sData.custom_doc_templates.filter((t: CustomDocTemplate) => t.is_system_preset || !t.tenant_id);
@@ -150,7 +142,7 @@ export const fetchCustomDocTemplates = async (tenantId?: string): Promise<Custom
             return list;
           }
         }
-      } catch (_) {
+      } catch {
         // 安全にフォールバック
       }
     } catch (err) {
@@ -162,11 +154,7 @@ export const fetchCustomDocTemplates = async (tenantId?: string): Promise<Custom
   // tenantId 未指定時（SuperAdmin・プラットフォーム共通プリセット管理）
   let globalList = getCustomDocTemplatesFromStorage();
   try {
-    const { data: sData } = await supabase
-      .from('system_settings')
-      .select('custom_doc_templates')
-      .limit(1)
-      .maybeSingle();
+    const { data: sData } = await supabase.from('system_settings').select('custom_doc_templates').limit(1).maybeSingle();
 
     if (sData?.custom_doc_templates && Array.isArray(sData.custom_doc_templates)) {
       globalList = sData.custom_doc_templates;

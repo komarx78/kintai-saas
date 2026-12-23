@@ -128,7 +128,7 @@ export const MaternityLeaveModal: React.FC<MaternityLeaveModalProps> = ({
               foundRecord = parsed;
             }
           }
-        } catch (_) {}
+        } catch {}
       }
 
       // 4. employee_document_submissions から検索（社員がスマホで申請した大元データ！）
@@ -263,6 +263,7 @@ export const MaternityLeaveModal: React.FC<MaternityLeaveModalProps> = ({
       setIsLoading(false);
     };
     loadData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, tenantId, employee.user_id, initialRecord]);
 
   // 出産予定日・単胎多胎・実出産日の変更時に期間を自動計算

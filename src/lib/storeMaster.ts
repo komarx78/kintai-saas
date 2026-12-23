@@ -55,7 +55,7 @@ export const getStoresFromStorage = (tenantId?: string | null): StoreMaster[] =>
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          // 初期ダミー（新宿店・渋谷店・池袋店）が自動保存されてしまっていた場合は空配列へクレンジング
+          // 初期ダミー（新宿店・渋谷店・池袋店）が自動保存されてしまっていた場合は空配列へクレンジング（実DBは saveStoresUnified で同期）
           if (isDefaultDummyStoreList(parsed)) {
             localStorage.setItem(`company_stores_${tenantId}`, JSON.stringify([]));
             return [];
@@ -74,7 +74,7 @@ export const getStoresFromStorage = (tenantId?: string | null): StoreMaster[] =>
 };
 
 /**
- * LocalStorageへ店舗一覧を保存
+ * LocalStorageへ店舗一覧キャッシュを保存（実DB永続化は saveStoresUnified / supabase.from('store_masters') にて実行）
  */
 export const saveStoresToStorage = (tenantId: string | null, stores: StoreMaster[]): void => {
   try {
@@ -131,7 +131,7 @@ export const fetchStoresUnified = async (tenantId: string): Promise<StoreMaster[
       saveStoresToStorage(tenantId, mapped);
       return mapped;
     }
-  } catch (e) {
+  } catch {
     isStoreMastersTableAvailable = false;
   }
   return localStores;
@@ -169,7 +169,7 @@ export const saveStoresUnified = async (tenantId: string, stores: StoreMaster[])
     if (error) {
       isStoreMastersTableAvailable = false;
     }
-  } catch (e) {
+  } catch {
     isStoreMastersTableAvailable = false;
   }
 };

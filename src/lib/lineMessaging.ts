@@ -460,6 +460,9 @@ export function toggleStaffLineLinkStatus(tenantId: string, userId: string, link
       set.delete(userId);
     }
     localStorage.setItem(`line_linked_users_${tenantId}`, JSON.stringify(Array.from(set)));
+    if (tenantId && userId) {
+      supabase.from('users').update({ is_line_linked: linked }).eq('id', userId).eq('tenant_id', tenantId).then(() => {});
+    }
   } catch {}
 }
 
@@ -704,16 +707,31 @@ export function appendLineSendLog(
   }
 
   if (tenantId) {
-    Promise.resolve(
-      supabase.from('line_notification_logs').insert({
-        tenant_id: tenantId,
-        notification_type: newLog.type || 'general',
-        sent_count: typeof newLog.sentCount === 'number' ? newLog.sentCount : (newLog.success ? 1 : 0),
-        skipped_count: typeof newLog.skippedCount === 'number' ? newLog.skippedCount : 0,
-        payload: newLog,
-        created_at: newLog.sentAt || new Date().toISOString()
-      })
-    ).catch(() => {});
+    (async () => {
+      try {
+        const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+        const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+        const prevLogs = Array.isArray(prevWcs.line_notification_logs) ? prevWcs.line_notification_logs : [];
+        const entry = {
+          notification_type: newLog.type || 'general',
+          sent_count: typeof newLog.sentCount === 'number' ? newLog.sentCount : (newLog.success ? 1 : 0),
+          skipped_count: typeof newLog.skippedCount === 'number' ? newLog.skippedCount : 0,
+          payload: newLog,
+          created_at: newLog.sentAt || new Date().toISOString()
+        };
+        await supabase
+          .from('tenants')
+          .update({
+            work_calendar_settings: {
+              ...prevWcs,
+              line_notification_logs: [entry, ...prevLogs].slice(0, 100)
+            }
+          })
+          .eq('id', tenantId);
+      } catch {
+        // ログ記録失敗時は本処理を妨げない
+      }
+    })();
   }
 }
 
@@ -780,11 +798,7 @@ export async function fetchTenantLineConfigFromDb(tenantId: string | null | unde
   if (!tenantId) return local;
 
   try {
-    const { data, error } = await supabase
-      .from('tenants')
-      .select('work_calendar_settings, leave_rules')
-      .eq('id', tenantId)
-      .maybeSingle();
+    const { data, error } = await supabase.from('tenants').select('work_calendar_settings, leave_rules').eq('id', tenantId).maybeSingle();
 
     if (!error && data) {
       const dbCfg =
@@ -992,7 +1006,7 @@ export async function pushLineMessageApi(
         return { success: true };
       }
     }
-  } catch (_) {}
+  } catch {}
 
   // 2. 直接送信フォールバック（Edge Function / Node環境用）
   try {
@@ -1052,7 +1066,7 @@ export async function generateOrFetchLinePin(userId: string): Promise<{ success:
           expiresAt: rpcRes.expires_at
         };
       }
-    } catch (_) {}
+    } catch {}
 
     // 3. 直接生成＆UPDATEフォールバック（英大文字＋数字4桁：約105万通り）
     const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -1062,13 +1076,10 @@ export async function generateOrFetchLinePin(userId: string): Promise<{ success:
     }
     const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
 
-    const { error: updErr } = await supabase
-      .from('users')
-      .update({
+    const { error: updErr } = await supabase.from('users').update({
         line_link_pin: newPin,
         line_link_pin_expires_at: expiresAt
-      })
-      .eq('id', userId);
+      }).eq('id', userId);
 
     if (updErr) {
       console.warn('generateOrFetchLinePin update note:', updErr);
@@ -1148,7 +1159,7 @@ export async function unlinkStaffLineInDb(userId: string): Promise<boolean> {
       .eq('id', userId);
 
     if (!error) return true;
-  } catch (_) {}
+  } catch {}
   return false;
 }
 

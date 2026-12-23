@@ -1,57 +1,150 @@
 [
   {
-    "table": "attendance_records",
-    "col": "base_salary",
+    "table": "attendance_monthly_closings",
+    "col": "break_minutes",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:1498"
+      "src\\components\\PayslipManagement.tsx:3071"
     ],
-    "message": "column attendance_records.base_salary does not exist"
+    "message": "column attendance_monthly_closings.break_minutes does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "check_in_time",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:3069"
+    ],
+    "message": "column attendance_monthly_closings.check_in_time does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "check_out_time",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:3070"
+    ],
+    "message": "column attendance_monthly_closings.check_out_time does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "date",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:3068"
+    ],
+    "message": "column attendance_monthly_closings.date does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "hourly_wage",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:2646"
+    ],
+    "message": "column attendance_monthly_closings.hourly_wage does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "net_salary",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:815"
+    ],
+    "message": "column attendance_monthly_closings.net_salary does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "note",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:2053",
+      "src\\components\\PayslipManagement.tsx:3073"
+    ],
+    "message": "column attendance_monthly_closings.note does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "paid_leave_remaining",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:2051",
+      "src\\components\\PayslipManagement.tsx:2644"
+    ],
+    "message": "column attendance_monthly_closings.paid_leave_remaining does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "payment_date",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:2050"
+    ],
+    "message": "column attendance_monthly_closings.payment_date does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "total_deductions",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:814"
+    ],
+    "message": "column attendance_monthly_closings.total_deductions does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "total_earnings",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:813"
+    ],
+    "message": "column attendance_monthly_closings.total_earnings does not exist"
+  },
+  {
+    "table": "attendance_monthly_closings",
+    "col": "user_id",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:2048",
+      "src\\components\\PayslipManagement.tsx:2642",
+      "src\\components\\PayslipManagement.tsx:3067"
+    ],
+    "message": "column attendance_monthly_closings.user_id does not exist"
   },
   {
     "table": "attendance_records",
-    "col": "commuting_allowance",
+    "col": "closed_at",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:1504"
+      "src\\components\\PayslipManagement.tsx:2117"
     ],
-    "message": "column attendance_records.commuting_allowance does not exist"
+    "message": "column attendance_records.closed_at does not exist"
   },
   {
     "table": "attendance_records",
-    "col": "family_allowance",
+    "col": "closed_by",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:1503"
+      "src\\components\\PayslipManagement.tsx:2118"
     ],
-    "message": "column attendance_records.family_allowance does not exist"
+    "message": "column attendance_records.closed_by does not exist"
   },
   {
     "table": "attendance_records",
     "col": "hourly_wage",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:1499"
+      "src\\components\\PayslipManagement.tsx:2646"
     ],
     "message": "column attendance_records.hourly_wage does not exist"
   },
   {
     "table": "attendance_records",
-    "col": "housing_allowance",
-    "locs": [
-      "src\\components\\PayslipManagement.tsx:1502"
-    ],
-    "message": "column attendance_records.housing_allowance does not exist"
-  },
-  {
-    "table": "attendance_records",
     "col": "net_salary",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:375"
+      "src\\components\\PayslipManagement.tsx:815"
     ],
     "message": "column attendance_records.net_salary does not exist"
   },
   {
     "table": "attendance_records",
+    "col": "notes",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:2119"
+    ],
+    "message": "column attendance_records.notes does not exist"
+  },
+  {
+    "table": "attendance_records",
     "col": "paid_leave_remaining",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:1216"
+      "src\\components\\PayslipManagement.tsx:2051",
+      "src\\components\\PayslipManagement.tsx:2644"
     ],
     "message": "column attendance_records.paid_leave_remaining does not exist"
   },
@@ -59,31 +152,15 @@
     "table": "attendance_records",
     "col": "payment_date",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:1215"
+      "src\\components\\PayslipManagement.tsx:2050"
     ],
     "message": "column attendance_records.payment_date does not exist"
   },
   {
     "table": "attendance_records",
-    "col": "position_allowance",
-    "locs": [
-      "src\\components\\PayslipManagement.tsx:1500"
-    ],
-    "message": "column attendance_records.position_allowance does not exist"
-  },
-  {
-    "table": "attendance_records",
-    "col": "qualification_allowance",
-    "locs": [
-      "src\\components\\PayslipManagement.tsx:1501"
-    ],
-    "message": "column attendance_records.qualification_allowance does not exist"
-  },
-  {
-    "table": "attendance_records",
     "col": "total_deductions",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:374"
+      "src\\components\\PayslipManagement.tsx:814"
     ],
     "message": "column attendance_records.total_deductions does not exist"
   },
@@ -91,7 +168,7 @@
     "table": "attendance_records",
     "col": "total_earnings",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:373"
+      "src\\components\\PayslipManagement.tsx:813"
     ],
     "message": "column attendance_records.total_earnings does not exist"
   },
@@ -99,12 +176,160 @@
     "table": "attendance_records",
     "col": "year_month",
     "locs": [
-      "src\\components\\PayslipManagement.tsx:1214",
-      "src\\components\\PayslipManagement.tsx:1496",
-      "src\\components\\PayslipManagement.tsx:1666",
-      "src\\components\\PayslipManagement.tsx:1703",
-      "src\\components\\PayslipManagement.tsx:1814"
+      "src\\components\\PayslipManagement.tsx:2049",
+      "src\\components\\PayslipManagement.tsx:2115",
+      "src\\components\\PayslipManagement.tsx:2643",
+      "src\\components\\PayslipManagement.tsx:2696",
+      "src\\components\\PayslipManagement.tsx:2733",
+      "src\\components\\PayslipManagement.tsx:2917"
     ],
     "message": "column attendance_records.year_month does not exist"
+  },
+  {
+    "table": "employee_onboarding_profiles",
+    "col": "dependents_count",
+    "locs": [
+      "src\\components\\PayslipManagement.tsx:3274"
+    ],
+    "message": "column employee_onboarding_profiles.dependents_count does not exist"
+  },
+  {
+    "table": "leave_requests",
+    "col": "attachment_name",
+    "locs": [
+      "src\\pages\\UserDashboard.tsx:825"
+    ],
+    "message": "column leave_requests.attachment_name does not exist"
+  },
+  {
+    "table": "leave_requests",
+    "col": "attachment_url",
+    "locs": [
+      "src\\pages\\UserDashboard.tsx:825"
+    ],
+    "message": "column leave_requests.attachment_url does not exist"
+  },
+  {
+    "table": "system_settings",
+    "col": "monthly_revision_doc_coordinates",
+    "locs": [
+      "src\\lib\\monthlyRevisionDocCoordinates.ts:783",
+      "src\\lib\\monthlyRevisionDocCoordinates.ts:844",
+      "src\\lib\\monthlyRevisionDocCoordinates.ts:855"
+    ],
+    "message": "column system_settings.monthly_revision_doc_coordinates does not exist"
+  },
+  {
+    "table": "tenants",
+    "col": "bonus_doc_coordinates",
+    "locs": [
+      "src\\lib\\bonusDocCoordinates.ts:386",
+      "src\\lib\\bonusDocCoordinates.ts:417"
+    ],
+    "message": "column tenants.bonus_doc_coordinates does not exist"
+  },
+  {
+    "table": "tenants",
+    "col": "employment_acq_doc_coordinates",
+    "locs": [
+      "src\\lib\\employmentAcquisitionDocCoordinates.ts:491",
+      "src\\lib\\employmentAcquisitionDocCoordinates.ts:545"
+    ],
+    "message": "column tenants.employment_acq_doc_coordinates does not exist"
+  },
+  {
+    "table": "tenants",
+    "col": "employment_loss_doc_coordinates",
+    "locs": [
+      "src\\lib\\employmentLossDocCoordinates.ts:586",
+      "src\\lib\\employmentLossDocCoordinates.ts:638"
+    ],
+    "message": "column tenants.employment_loss_doc_coordinates does not exist"
+  },
+  {
+    "table": "tenants",
+    "col": "health_pension_acq_doc_coordinates",
+    "locs": [
+      "src\\lib\\healthPensionAcquisitionDocCoordinates.ts:876",
+      "src\\lib\\healthPensionAcquisitionDocCoordinates.ts:911"
+    ],
+    "message": "column tenants.health_pension_acq_doc_coordinates does not exist"
+  },
+  {
+    "table": "tenants",
+    "col": "health_pension_loss_doc_coordinates",
+    "locs": [
+      "src\\lib\\healthPensionLossDocCoordinates.ts:627",
+      "src\\lib\\healthPensionLossDocCoordinates.ts:662"
+    ],
+    "message": "column tenants.health_pension_loss_doc_coordinates does not exist"
+  },
+  {
+    "table": "tenants",
+    "col": "monthly_revision_doc_coordinates",
+    "locs": [
+      "src\\lib\\monthlyRevisionDocCoordinates.ts:772",
+      "src\\lib\\monthlyRevisionDocCoordinates.ts:821"
+    ],
+    "message": "column tenants.monthly_revision_doc_coordinates does not exist"
+  },
+  {
+    "table": "tenants",
+    "col": "spouse_doc_coordinates",
+    "locs": [
+      "src\\lib\\spouseDocCoordinates.ts:756",
+      "src\\lib\\spouseDocCoordinates.ts:806"
+    ],
+    "message": "column tenants.spouse_doc_coordinates does not exist"
+  },
+  {
+    "table": "tenants",
+    "col": "tax_doc_coordinates",
+    "locs": [
+      "src\\components\\OfficialTaxExemptionDoc.tsx:247",
+      "src\\components\\TaxDocMasterInspector.tsx:82",
+      "src\\components\\TaxDocMasterInspector.tsx:319"
+    ],
+    "message": "column tenants.tax_doc_coordinates does not exist"
+  },
+  {
+    "table": "users",
+    "col": "base_salary",
+    "locs": [
+      "src\\pages\\ShiftEmployeeMaster.tsx:66"
+    ],
+    "message": "column users.base_salary does not exist"
+  },
+  {
+    "table": "users",
+    "col": "employment_status",
+    "locs": [
+      "src\\pages\\TrialEnded.tsx:65"
+    ],
+    "message": "column users.employment_status does not exist"
+  },
+  {
+    "table": "users",
+    "col": "hourly_wage",
+    "locs": [
+      "src\\pages\\ShiftEmployeeMaster.tsx:66"
+    ],
+    "message": "column users.hourly_wage does not exist"
+  },
+  {
+    "table": "users",
+    "col": "salary_type",
+    "locs": [
+      "src\\pages\\ShiftEmployeeMaster.tsx:66"
+    ],
+    "message": "column users.salary_type does not exist"
+  },
+  {
+    "table": "users",
+    "col": "status",
+    "locs": [
+      "src\\pages\\EmployeeOnboardingWelcome.tsx:777"
+    ],
+    "message": "column users.status does not exist"
   }
 ]

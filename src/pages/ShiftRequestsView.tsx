@@ -52,6 +52,7 @@ export const ShiftRequestsView: React.FC = () => {
 
   useEffect(() => {
     fetchRequests();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [weekStart, weekEnd]);
 
   const fetchRequests = async () => {

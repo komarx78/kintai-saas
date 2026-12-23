@@ -60,9 +60,10 @@ export default function TrialEnded() {
         setTenantId(tid);
 
         if (tid) {
-          const [tRes, usersRes, dbLine] = await Promise.all([
+          const [tRes, usersRes, onbRes, dbLine] = await Promise.all([
             supabase.from('tenants').select('name, plan_type, payroll_common_settings').eq('id', tid).maybeSingle(),
-            supabase.from('users').select('id, employment_status').eq('tenant_id', tid),
+            supabase.from('users').select('id').eq('tenant_id', tid),
+            supabase.from('employee_onboarding_profiles').select('user_id, status').eq('tenant_id', tid),
             fetchTenantLineConfigFromDb(tid)
           ]);
 
@@ -83,9 +84,12 @@ export default function TrialEnded() {
           }
 
           if (usersRes.data) {
-            const activeUsers = usersRes.data.filter(
-              (u: any) => u.employment_status !== 'retired' && u.employment_status !== '退職'
+            const retiredIds = new Set(
+              (onbRes.data || [])
+                .filter((o: any) => o.status === 'retired' || o.status === '退職')
+                .map((o: any) => o.user_id)
             );
+            const activeUsers = usersRes.data.filter((u: any) => !retiredIds.has(u.id));
             setUserCount(Math.max(1, activeUsers.length));
           }
 
@@ -140,7 +144,7 @@ export default function TrialEnded() {
               }
             })
             .eq('id', tid);
-        } catch (_) {}
+        } catch {}
 
         const { error: pErr } = await supabase
           .from('tenants')

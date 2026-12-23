@@ -31,6 +31,7 @@ export default function Portal() {
 
   useEffect(() => {
     fetchUserData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchUserData = async () => {
@@ -97,7 +98,7 @@ export default function Portal() {
               .select('id, user_id, status')
               .eq('tenant_id', data.tenant_id),
             supabase
-              .from('employee_document_requests')
+              .from('employee_document_submissions')
               .select('id, user_id, status')
               .eq('tenant_id', data.tenant_id)
           ]);

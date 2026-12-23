@@ -1,14 +1,14 @@
 import React, { useState, useEffect } from 'react';
+import { supabase } from '../lib/supabase';
 import { 
   X, Printer, Save, Sparkles, FileText, 
   CheckCircle2, Users, Eye, Calendar, Building2
 } from 'lucide-react';
 import { 
   OfficialBonusPaymentReportDoc, 
-  type BonusReportEmployee, 
-  checkIfOver70,
-  formatNenkinBirthDate
+  type BonusReportEmployee
 } from './OfficialBonusPaymentReportDoc';
+import { checkIfOver70, formatNenkinBirthDate } from '../lib/nenkinDateUtils';
 
 export interface BonusPaymentReportModalProps {
   isOpen: boolean;
@@ -99,13 +99,28 @@ export const BonusPaymentReportModal: React.FC<BonusPaymentReportModalProps> = (
           const parsedIns = JSON.parse(rawIns);
           if (parsedIns.shakai_hoken_office_symbol) sym = parsedIns.shakai_hoken_office_symbol;
         }
-      } catch (_) {}
+      } catch {}
     }
     setOfficeSymbol(sym || '01-イロハ');
 
-    // 過去の保存データがあればロード、無ければ他年月やクラウド給与計算から引き継ぎ
+    // 過去の保存データがあればロード（実DBも非同期照合）、無ければ他年月やクラウド給与計算から引き継ぎ
     const storageKey = `bonus_report_${tenantId}_${targetMonth}`;
     let saved = localStorage.getItem(storageKey);
+
+    if (!saved && tenantId) {
+      supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle().then(({ data }) => {
+        const dbPayload = (data?.work_calendar_settings as any)?.bonus_payment_reports?.[targetMonth];
+        if (dbPayload) {
+          localStorage.setItem(storageKey, JSON.stringify(dbPayload));
+          if (dbPayload.bonusTitle) setBonusTitle(dbPayload.bonusTitle);
+          if (dbPayload.commonPaymentDate) setCommonPaymentDate(dbPayload.commonPaymentDate);
+          if (dbPayload.submissionDate) setSubmissionDate(dbPayload.submissionDate);
+          if (dbPayload.officeSymbol) setOfficeSymbol(dbPayload.officeSymbol);
+          if (dbPayload.sharoushiName) setSharoushiName(dbPayload.sharoushiName);
+          if (Array.isArray(dbPayload.bonusRows)) setBonusRows(dbPayload.bonusRows);
+        }
+      });
+    }
 
     // 該当月のデータがまだ無い場合、過去に保存された別月の最新データを探す
     if (!saved) {
@@ -133,7 +148,7 @@ export const BonusPaymentReportModal: React.FC<BonusPaymentReportModalProps> = (
           });
         }
       }
-    } catch (_) {}
+    } catch {}
 
     if (saved) {
       try {
@@ -151,7 +166,7 @@ export const BonusPaymentReportModal: React.FC<BonusPaymentReportModalProps> = (
             try {
               const raw = localStorage.getItem(`employee_master_backup_${r.user_id}`);
               if (raw) localMaster = JSON.parse(raw);
-            } catch (_) {}
+            } catch {}
             const empType = r.employment_type || emp.employment_type || localMaster.employment_type || prof.employment_type || 
               (emp.salary_type === 'hourly' || prof.salary_type === 'hourly' ? 'part-time' : 'full-time');
             return {
@@ -177,7 +192,7 @@ export const BonusPaymentReportModal: React.FC<BonusPaymentReportModalProps> = (
       try {
         const raw = localStorage.getItem(`employee_master_backup_${emp.id}`);
         if (raw) localMaster = JSON.parse(raw);
-      } catch (_) {}
+      } catch {}
 
       const bDate = prof.birth_date || emp.birth_date || localMaster.birth_date || '';
       const myNum = localMaster.my_number || emp.my_number || '';
@@ -219,6 +234,7 @@ export const BonusPaymentReportModal: React.FC<BonusPaymentReportModalProps> = (
     });
 
     setBonusRows(rows);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, tenantId, bonusYearMonth, initialYearMonth]);
 
   if (!isOpen) return null;
@@ -244,6 +260,28 @@ export const BonusPaymentReportModal: React.FC<BonusPaymentReportModalProps> = (
       // 親画面の年月キーにも二重同期（キーのズレを完全解消）
       if (initialYearMonth && initialYearMonth !== targetMonth) {
         localStorage.setItem(`bonus_report_${tenantId}_${initialYearMonth}`, JSON.stringify(payload));
+      }
+
+      if (tenantId) {
+        (async () => {
+          try {
+            const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+            const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+            const prevReports = ((prevWcs.bonus_payment_reports as Record<string, any>) || {});
+            await supabase.from('tenants').update({
+              work_calendar_settings: {
+                ...prevWcs,
+                bonus_payment_reports: {
+                  ...prevReports,
+                  [targetMonth]: payload,
+                  ...(initialYearMonth && initialYearMonth !== targetMonth ? { [initialYearMonth]: payload } : {})
+                }
+              }
+            }).eq('id', tenantId);
+          } catch {
+            // DB sync fallback
+          }
+        })();
       }
 
       if (onSaveSuccess) {

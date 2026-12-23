@@ -46,7 +46,7 @@ export interface SalaryRevisionRecord {
   created_at?: string;
 }
 
-export const REVISION_TYPE_LABELS: Record<string, { label: string; color: string }> = {
+const REVISION_TYPE_LABELS: Record<string, { label: string; color: string }> = {
   regular: { label: '定期昇給', color: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
   base_up: { label: 'ベースアップ', color: 'bg-blue-50 text-blue-700 border-blue-200' },
   promotion: { label: '役職昇格', color: 'bg-purple-50 text-purple-700 border-purple-200' },
@@ -178,7 +178,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
             profilesMap[p.user_id] = p;
           });
         }
-      } catch (e) {
+      } catch {
         console.warn('employee_payroll_profiles not found, using localStorage fallback');
       }
 
@@ -266,7 +266,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
           if (missingInDb.length > 0) {
             console.log(`[Auto-Sync] Uploading ${missingInDb.length} local revision records to Supabase...`);
             try {
-              const cleanMissingInDb = missingInDb.map(({ user_name, department, ...rest }: any) => rest);
+              const cleanMissingInDb = missingInDb.map(({ user_name: _un, department: _dp, ...rest }: any) => rest);
               const { error: insErr } = await supabase.from('salary_revision_history').insert(cleanMissingInDb);
               if (!insErr) {
                 revList = [...missingInDb, ...revList];
@@ -315,7 +315,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
           if (tData.representative_name) compInfo.representative_name = tData.representative_name;
           if (tData.company_seal_url) compInfo.company_seal_url = tData.company_seal_url;
         }
-      } catch (e) {}
+      } catch {}
 
       try {
         const rawLocal = localStorage.getItem(`company_basic_settings_${tenantId}`);
@@ -325,7 +325,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
         }
         const sealStored = localStorage.getItem(`company_seal_image_${tenantId}`);
         if (sealStored) compInfo.company_seal_url = sealStored;
-      } catch (e) {}
+      } catch {}
 
       setCompanySettings(compInfo);
 
@@ -364,6 +364,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
 
   useEffect(() => {
     fetchData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId]);
 
   // 各社員の直近昇給レコードマップ
@@ -715,7 +716,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
 
         // DB Upsert (給与プロファイル ＆ 大元労務マスタ ＆ シフト時給マスタの完全同期)
         try {
-          const { special_allowance, ...cleanDbProf } = updatedProf;
+          const { special_allowance: _sa, ...cleanDbProf } = updatedProf;
           await supabase.from('employee_payroll_profiles').upsert(cleanDbProf, { onConflict: 'tenant_id,user_id' });
           await supabase.from('employee_onboarding_profiles').update({
             salary_type: updatedProf.salary_type,
@@ -738,7 +739,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
 
       // 昇給履歴テーブルに一括INSERT（実在カラムのみを抽出）
       try {
-        const cleanHistoryRecords = newHistoryRecords.map(({ user_name, department, ...rest }) => rest);
+        const cleanHistoryRecords = newHistoryRecords.map(({ user_name: _un, department: _dp, ...rest }) => rest);
         await supabase.from('salary_revision_history').insert(cleanHistoryRecords);
       } catch (e) {
         console.warn('Batch revision history insert notice:', e);
@@ -855,7 +856,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
       };
 
       try {
-        const { user_name, department, ...cleanRevisionPayload } = revisionPayload;
+        const { user_name: _un, department: _dp, ...cleanRevisionPayload } = revisionPayload;
         await supabase.from('salary_revision_history').insert([cleanRevisionPayload]);
       } catch (e) {
         console.warn('DB error, using local fallback:', e);
@@ -892,7 +893,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
       };
 
       try {
-        const { special_allowance, ...cleanDbProfile } = updatedProfile;
+        const { special_allowance: _sa, ...cleanDbProfile } = updatedProfile;
         await supabase.from('employee_payroll_profiles').upsert(cleanDbProfile, { onConflict: 'tenant_id,user_id' });
         await supabase.from('employee_onboarding_profiles').update({
           salary_type: updatedProfile.salary_type,
@@ -908,7 +909,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
         if (isH && formNewBaseSalary > 0) {
           await supabase.from('shift_employee_settings').update({ base_wage: formNewBaseSalary }).eq('tenant_id', tenantId).eq('user_id', formUserId);
         }
-      } catch (e) {}
+      } catch {}
 
       const updatedProfiles = { ...payrollProfiles, [formUserId]: updatedProfile };
       setPayrollProfiles(updatedProfiles);
@@ -980,13 +981,13 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
         try {
           const parsedRev = JSON.parse(savedRev);
           if (Array.isArray(parsedRev) && parsedRev.length > 0) {
-            const cleanParsedRev = parsedRev.map(({ user_name, department, ...rest }: any) => rest);
+            const cleanParsedRev = parsedRev.map(({ user_name: _un, department: _dp, ...rest }: any) => rest);
             const { error: revErr } = await supabase
               .from('salary_revision_history')
               .upsert(cleanParsedRev, { onConflict: 'id' });
             if (revErr) console.warn('Revision history upsert error:', revErr);
           }
-        } catch (e) {}
+        } catch {}
       }
 
       // 3. 給与プロファイル（基本給・手当）の同期（実在カラムのみを抽出）
@@ -996,13 +997,13 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
           const parsedProf = JSON.parse(savedProfiles);
           const profList = Object.values(parsedProf);
           if (profList.length > 0) {
-            const cleanProfList = profList.map(({ special_allowance, ...rest }: any) => rest);
+            const cleanProfList = profList.map(({ special_allowance: _sa, ...rest }: any) => rest);
             const { error: profErr } = await supabase
               .from('employee_payroll_profiles')
               .upsert(cleanProfList, { onConflict: 'tenant_id,user_id' });
             if (profErr) console.warn('Profiles upsert error:', profErr);
           }
-        } catch (e) {}
+        } catch {}
       }
 
       alert('✅ クラウドデータベースへの全社完全同期が完了しました！\n手元のPCに保存されていた昇給データ・労働条件通知書がSupabaseへ反映されました。\n他のPCや従業員マイページでも最新データが閲覧可能です。');
@@ -1073,7 +1074,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
             hourly_wage: rolledBackProfile.hourly_wage,
             updated_at: new Date().toISOString()
           }).eq('tenant_id', tenantId).eq('user_id', rev.user_id);
-        } catch (e) {}
+        } catch {}
 
         const updatedProfiles = { ...payrollProfiles, [rev.user_id]: rolledBackProfile };
         setPayrollProfiles(updatedProfiles);

@@ -86,6 +86,7 @@ const ShiftMonthlyView: React.FC = () => {
     };
 
     fetchMonthData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentDate]);
 
   // 実データに基づく日別の不足・充足判定（1日詳細カレンダーと完全一致）

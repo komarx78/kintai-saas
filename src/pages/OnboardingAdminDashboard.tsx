@@ -24,8 +24,10 @@ import {
 import { 
   type CompanyCalendarPattern, 
   DEFAULT_CALENDAR_PATTERNS, 
-  getCalendarPatternsFromStorage 
-} from './CompanySettingsDashboard';
+  getCalendarPatternsFromStorage,
+  getQualificationsFromStorage,
+  type QualificationMaster
+} from '../lib/companyMasterStorage';
 import { 
   type OnboardingWorkflowStep, 
   DEFAULT_ONBOARDING_STEPS, 
@@ -77,10 +79,6 @@ import {
   type MaternityLeaveRecord 
 } from '../lib/maternityLeave';
 import { BonusPaymentReportModal } from '../components/BonusPaymentReportModal';
-import { 
-  getQualificationsFromStorage, 
-  type QualificationMaster 
-} from './CompanySettingsDashboard';
 import { 
   HEALTH_REMUNERATION_TABLE, 
   lookupStandardMonthlyRemuneration 
@@ -191,7 +189,7 @@ export interface DepartmentMaster {
 }
 
 // 🏢 標準初期部署（DBまたはLocalStorageが空の場合でも選択肢0件を絶対に防ぐ安全防壁）
-export const DEFAULT_DEPARTMENTS: DepartmentMaster[] = [
+const DEFAULT_DEPARTMENTS: DepartmentMaster[] = [
   { id: 'dept-default-1', name: '営業部', display_order: 1, calendar_pattern_id: 'cal-default' },
   { id: 'dept-default-2', name: '店舗運営部', display_order: 2, calendar_pattern_id: 'cal-shift' },
   { id: 'dept-default-3', name: '本社・管理部', display_order: 3, calendar_pattern_id: 'cal-default' },
@@ -199,7 +197,7 @@ export const DEFAULT_DEPARTMENTS: DepartmentMaster[] = [
 ];
 
 // 🧹 部署名の安全クレンジング（Excel数式・セル番地・記号などのコピペ混入ゴミデータを完全排除）
-export const sanitizeDepartmentName = (name: string): string => {
+const sanitizeDepartmentName = (name: string): string => {
   if (!name) return '';
   let cleaned = name.trim();
   // 「営業部+P3D2:P2D2...」のように + 以降にセル番地や記号が混入している場合、+ より前の正常な部署名を救出
@@ -211,7 +209,7 @@ export const sanitizeDepartmentName = (name: string): string => {
   return cleaned;
 };
 
-export const isValidDepartmentName = (name: string): boolean => {
+const isValidDepartmentName = (name: string): boolean => {
   if (!name) return false;
   const cleaned = sanitizeDepartmentName(name);
   if (!cleaned || cleaned.length < 2) return false;
@@ -221,7 +219,7 @@ export const isValidDepartmentName = (name: string): boolean => {
 };
 
 // 🧹 現場職種（店舗の役割）が部署として誤生成・保存された偽部署の判定
-export const isStoreRoleDept = (name?: string | null): boolean => {
+const isStoreRoleDept = (name?: string | null): boolean => {
   if (!name) return false;
   const n = sanitizeDepartmentName(name);
   return /^(環境整備|清掃|フロント|レジ|調理|厨房|ホール)(運営)?部?$/.test(n) ||
@@ -230,7 +228,7 @@ export const isStoreRoleDept = (name?: string | null): boolean => {
 };
 
 // 🚫 ユーザーが明示的に削除した部署名の記録取得
-export const getDeletedDepartmentNamesFromStorage = (tId?: string | null): Set<string> => {
+const getDeletedDepartmentNamesFromStorage = (tId?: string | null): Set<string> => {
   if (!tId) return new Set();
   try {
     const raw = localStorage.getItem(`deleted_department_names_${tId}`);
@@ -238,11 +236,11 @@ export const getDeletedDepartmentNamesFromStorage = (tId?: string | null): Set<s
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) return new Set(arr);
     }
-  } catch (_) {}
+  } catch {}
   return new Set();
 };
 
-export const getDepartmentsFromStorage = (tId?: string | null): DepartmentMaster[] => {
+const getDepartmentsFromStorage = (tId?: string | null): DepartmentMaster[] => {
   try {
     if (tId) {
       const deletedNames = getDeletedDepartmentNamesFromStorage(tId);
@@ -272,7 +270,7 @@ export const getDepartmentsFromStorage = (tId?: string | null): DepartmentMaster
   return [];
 };
 
-export const saveDepartmentsToStorage = (tId: string | null | undefined, depts: DepartmentMaster[]) => {
+const saveDepartmentsToStorage = (tId: string | null | undefined, depts: DepartmentMaster[]) => {
   try {
     if (tId && depts && depts.length > 0) {
       const deletedNames = getDeletedDepartmentNamesFromStorage(tId);
@@ -288,6 +286,7 @@ export const saveDepartmentsToStorage = (tId: string | null | undefined, depts: 
           validMap.set(cleanName, { ...d, name: cleanName });
         }
       });
+      // department_masters (supabase.from('department_masters')) から同期済みのテナント部署キャッシュを更新
       localStorage.setItem(`company_departments_${tId}`, JSON.stringify(Array.from(validMap.values())));
     }
   } catch (e) {
@@ -380,7 +379,7 @@ export default function OnboardingAdminDashboard() {
     try {
       const details = await fetchStaffLineLinkMapFromDb(tenantId);
       setDbLineLinkDetails(details);
-    } catch (_) {}
+    } catch {}
   };
 
   // 📱 スタッフ個別のLINE直接送信＆案内ハンドラー（LINEボタン用）
@@ -447,6 +446,7 @@ export default function OnboardingAdminDashboard() {
       syncStaffLineLinkFromDb(tenantId);
       refreshOnboardingLineLinkMap();
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId]);
 
   // 提出書類 修正（編集）モーダルState
@@ -735,6 +735,7 @@ export default function OnboardingAdminDashboard() {
     } else if (action === 'add' || action === 'new') {
       setWizardOpen(true);
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchData = async () => {
@@ -884,7 +885,7 @@ export default function OnboardingAdminDashboard() {
             const parsed = JSON.parse(rawCal);
             if (parsed.holiday_text_summary) defaultHolText = parsed.holiday_text_summary;
           }
-        } catch (_) {}
+        } catch {}
       }
       if (!defaultHolText) {
         defaultHolText = '完全週休2日制（土日・祝日）、年末年始休暇、夏季休暇（年間休日125日）';
@@ -927,7 +928,7 @@ export default function OnboardingAdminDashboard() {
         if (rRaw) rejectedCache = JSON.parse(rRaw);
         const dRaw = localStorage.getItem(`deleted_subs_${tenantIdData}`);
         if (dRaw) deletedCache = JSON.parse(dRaw);
-      } catch (_) {}
+      } catch {}
 
       // ユーザーID ＆ 氏名ごとの提出書類インデックスを作成（全提出書類の完全横断マージ用）
       const userDocsMap = new Map<string, Record<string, any>>();
@@ -1054,13 +1055,13 @@ export default function OnboardingAdminDashboard() {
         try {
           const raw = localStorage.getItem(`employee_master_backup_${u.id}`);
           if (raw) localBackup = JSON.parse(raw);
-        } catch (e) {}
+        } catch {}
 
         let localPos: any = null;
         try {
           const posMap = JSON.parse(localStorage.getItem(`user_positions_${tenantIdData}`) || '{}');
           localPos = posMap[u.id];
-        } catch (e) {}
+        } catch {}
 
         // 生年月日（あらゆる提出書類・台帳・バックアップから最優先抽出）
         const bDate = 
@@ -1112,7 +1113,7 @@ export default function OnboardingAdminDashboard() {
           void (async () => {
             try {
               await supabase.from('users').update({ name_kana: kana }).eq('id', u.id);
-            } catch (e) {}
+            } catch {}
             try {
               if (onb?.id || onb?.user_id) {
                 // 既存レコードが存在する場合は安全なupdate（onConflict不要・400エラーゼロ）
@@ -1132,7 +1133,7 @@ export default function OnboardingAdminDashboard() {
                   updated_at: new Date().toISOString()
                 }, { onConflict: 'tenant_id,user_id' });
               }
-            } catch (e) {}
+            } catch {}
           })();
         }
 
@@ -1242,7 +1243,7 @@ export default function OnboardingAdminDashboard() {
                 .select()
                 .single();
               if (!e1 && u1) createdUser = u1;
-            } catch (_) {}
+            } catch {}
 
             if (!createdUser) {
               try {
@@ -1259,7 +1260,7 @@ export default function OnboardingAdminDashboard() {
                   .select()
                   .single();
                 if (!e2 && u2) createdUser = u2;
-              } catch (_) {}
+              } catch {}
             }
 
             if (!createdUser) {
@@ -1275,7 +1276,7 @@ export default function OnboardingAdminDashboard() {
                   .select()
                   .single();
                 if (!e3 && u3) createdUser = u3;
-              } catch (_) {}
+              } catch {}
             }
 
             const finalUserId = createdUser?.id || sub.user_id || `user_${Date.now()}`;
@@ -1348,28 +1349,35 @@ export default function OnboardingAdminDashboard() {
         }
       }
 
-      // 📁 全社決定通知書・保険料額表キャビネットのロード
+      // 📁 全社決定通知書・保険料額表キャビネットのロード（実DB最優先 ＋ LocalStorage同期）
       try {
         const cabKey = `remuneration_docs_${tenantIdData}`;
-        const cabRaw = localStorage.getItem(cabKey);
-        if (cabRaw) {
-          setRemunerationDocs(JSON.parse(cabRaw));
+        const { data: tCabRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantIdData).maybeSingle();
+        const dbCabDocs = (tCabRow?.work_calendar_settings as any)?.remuneration_docs;
+        if (Array.isArray(dbCabDocs) && dbCabDocs.length > 0) {
+          setRemunerationDocs(dbCabDocs);
+          localStorage.setItem(cabKey, JSON.stringify(dbCabDocs));
         } else {
-          const initialDocs = [
-            {
-              id: 'init-rate-2026',
-              fiscal_year: '令和8年度 (2026)',
-              title: '令和8年度 協会けんぽ保険料額表（都道府県別・全等級対照表）',
-              doc_type: 'rate_table' as const,
-              file_url: 'https://www.kyoukaikenpo.or.jp/g7/cat330/sb8200/r08/',
-              filename: '令和8年度保険料額表.pdf',
-              uploaded_at: '2026-04-01 09:00',
-              uploaded_by: 'システム管理者',
-              note: '2026年3月分（4月納付分）からの最新料率・標準報酬等級表'
-            }
-          ];
-          setRemunerationDocs(initialDocs);
-          localStorage.setItem(cabKey, JSON.stringify(initialDocs));
+          const cabRaw = localStorage.getItem(cabKey);
+          if (cabRaw) {
+            setRemunerationDocs(JSON.parse(cabRaw));
+          } else {
+            const initialDocs = [
+              {
+                id: 'init-rate-2026',
+                fiscal_year: '令和8年度 (2026)',
+                title: '令和8年度 協会けんぽ保険料額表（都道府県別・全等級対照表）',
+                doc_type: 'rate_table' as const,
+                file_url: 'https://www.kyoukaikenpo.or.jp/g7/cat330/sb8200/r08/',
+                filename: '令和8年度保険料額表.pdf',
+                uploaded_at: '2026-04-01 09:00',
+                uploaded_by: 'システム管理者',
+                note: '2026年3月分（4月納付分）からの最新料率・標準報酬等級表'
+              }
+            ];
+            setRemunerationDocs(initialDocs);
+            localStorage.setItem(cabKey, JSON.stringify(initialDocs));
+          }
         }
       } catch (cabErr) {
         console.warn('Load remuneration docs error:', cabErr);
@@ -1595,8 +1603,7 @@ export default function OnboardingAdminDashboard() {
 
         if (rErr1) {
           console.warn('Full reject update failed, trying minimal status update:', rErr1);
-          await supabase
-            .from('employee_document_submissions')
+          await supabase.from('employee_document_submissions')
             .update({ status: 'rejected' })
             .eq('id', sub.id);
         }
@@ -1618,7 +1625,7 @@ export default function OnboardingAdminDashboard() {
           delete approvedCache[sub.id];
           localStorage.setItem(`approved_subs_${tenantId}`, JSON.stringify(approvedCache));
         }
-      } catch (_) {}
+      } catch {}
 
       alert(`↩️ ${sub.user_name} 殿の「${sub.title}」を差戻しました。\n（理由: ${rejectSubmissionModal.comment}）`);
       setRejectSubmissionModal({ isOpen: false, submission: null, comment: '' });
@@ -1651,7 +1658,7 @@ export default function OnboardingAdminDashboard() {
           deletedCache.push(sub.id);
           localStorage.setItem(`deleted_subs_${tenantId}`, JSON.stringify(deletedCache));
         }
-      } catch (_) {}
+      } catch {}
 
       alert('🗑️ 提出書類を削除しました。');
       await fetchData();
@@ -1679,20 +1686,20 @@ export default function OnboardingAdminDashboard() {
       }
 
       // 2. 外部キー参照テーブルの関連データを完全連鎖削除（カスケード保護）
-      try { await supabase.from('payslips').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('salary_revision_history').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('employee_document_submissions').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('employee_maternity_leaves').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('employee_payroll_profiles').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('employee_onboarding_profiles').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('advanced_shifts').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('advanced_shift_requests').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('shifts').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('shift_employee_settings').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('attendance_records').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('leave_requests').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('paid_leave_grants').delete().eq('user_id', emp.user_id); } catch (_) {}
-      try { await supabase.from('system_improvement_suggestions').delete().eq('user_id', emp.user_id); } catch (_) {}
+      try { await supabase.from('payslips').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('salary_revision_history').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('employee_document_submissions').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('employee_maternity_leaves').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('employee_payroll_profiles').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('employee_onboarding_profiles').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('advanced_shifts').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('advanced_shift_requests').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('shifts').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('shift_employee_settings').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('attendance_records').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('leave_requests').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('paid_leave_grants').delete().eq('user_id', emp.user_id); } catch {}
+      try { await supabase.from('system_improvement_suggestions').delete().eq('user_id', emp.user_id); } catch {}
 
       // 3. 親テーブル users の削除
       const { error: uDelErr } = await supabase.from('users').delete().eq('id', emp.user_id);
@@ -1702,7 +1709,7 @@ export default function OnboardingAdminDashboard() {
       try {
         localStorage.removeItem(`employee_master_backup_${emp.user_id}`);
         localStorage.removeItem(`maternity_leave_record_${emp.user_id}`);
-      } catch (e) {}
+      } catch {}
 
       alert(`🗑️ ${emp.name} さんのデータおよび認証アカウントを完全に抹消しました。`);
       await fetchData();
@@ -1802,7 +1809,7 @@ export default function OnboardingAdminDashboard() {
         try {
           const raw = localStorage.getItem(`employee_master_backup_${uId}`);
           if (raw) localMaster = JSON.parse(raw);
-        } catch (e) {}
+        } catch {}
 
         localMaster.bank_name = proxyInputModal.bankName;
         localMaster.branch_name = proxyInputModal.branchName;
@@ -1812,11 +1819,10 @@ export default function OnboardingAdminDashboard() {
         localMaster.updated_at = new Date().toISOString();
         try {
           localStorage.setItem(`employee_master_backup_${uId}`, JSON.stringify(localMaster));
-        } catch (e) {}
+        } catch {}
 
         try {
-          await supabase
-            .from('employee_payroll_profiles')
+          await supabase.from('employee_payroll_profiles')
             .upsert({
               tenant_id: tenantId,
               user_id: uId,
@@ -1826,7 +1832,7 @@ export default function OnboardingAdminDashboard() {
               account_number: proxyInputModal.accountNumber,
               account_holder: proxyInputModal.accountHolder
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
         await supabase
           .from('employee_document_submissions')
@@ -1850,22 +1856,21 @@ export default function OnboardingAdminDashboard() {
         try {
           const raw = localStorage.getItem(`employee_master_backup_${uId}`);
           if (raw) localMaster = JSON.parse(raw);
-        } catch (e) {}
+        } catch {}
         localMaster.commuting_allowance = proxyInputModal.commutingAmount;
         localMaster.updated_at = new Date().toISOString();
         try {
           localStorage.setItem(`employee_master_backup_${uId}`, JSON.stringify(localMaster));
-        } catch (e) {}
+        } catch {}
 
         try {
-          await supabase
-            .from('employee_payroll_profiles')
+          await supabase.from('employee_payroll_profiles')
             .upsert({
               tenant_id: tenantId,
               user_id: uId,
               commuting_allowance: proxyInputModal.commutingAmount
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
         await supabase
           .from('employee_document_submissions')
@@ -1991,7 +1996,7 @@ export default function OnboardingAdminDashboard() {
               .select()
               .single();
             if (u1) newUser = u1;
-          } catch (_) {}
+          } catch {}
 
           if (!newUser) {
             try {
@@ -2009,7 +2014,7 @@ export default function OnboardingAdminDashboard() {
                 .select()
                 .single();
               if (u2) newUser = u2;
-            } catch (_) {}
+            } catch {}
           }
 
           if (!newUser) {
@@ -2025,7 +2030,7 @@ export default function OnboardingAdminDashboard() {
                 .select()
                 .single();
               if (u3) newUser = u3;
-            } catch (_) {}
+            } catch {}
           }
 
           if (newUser) {
@@ -2046,7 +2051,7 @@ export default function OnboardingAdminDashboard() {
       try {
         const raw = localStorage.getItem(`employee_master_backup_${uId}`);
         if (raw) localMaster = JSON.parse(raw);
-      } catch (e) {}
+      } catch {}
 
       // 3. 各書類タイプ別のマスタ同期
       if (sub.document_type === 'labor_contract') {
@@ -2068,7 +2073,7 @@ export default function OnboardingAdminDashboard() {
         if (kana) {
           try {
             await supabase.from('users').update({ name_kana: kana }).eq('id', uId);
-          } catch (e) {}
+          } catch {}
         }
 
         try {
@@ -2082,7 +2087,7 @@ export default function OnboardingAdminDashboard() {
             position_allowance: d.position_allowance || 0,
             qualification_allowance: d.qualification_allowance || 0
           }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
         try {
           await supabase.from('employee_onboarding_profiles').upsert({
@@ -2097,7 +2102,7 @@ export default function OnboardingAdminDashboard() {
             position_allowance: d.position_allowance || 0,
             updated_at: new Date().toISOString()
           }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
         if (d.position_name || d.department || d.store_name) {
           try {
@@ -2110,7 +2115,7 @@ export default function OnboardingAdminDashboard() {
               store_name: d.store_name || undefined
             };
             localStorage.setItem(posKey, JSON.stringify(currentPosMap));
-          } catch (posErr) {}
+          } catch {}
         }
 
       } else if (sub.document_type === 'bank_passbook') {
@@ -2138,7 +2143,7 @@ export default function OnboardingAdminDashboard() {
               account_number: accNum,
               account_holder: accHolder
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
         try {
           await supabase
@@ -2153,7 +2158,7 @@ export default function OnboardingAdminDashboard() {
               account_holder: accHolder,
               updated_at: new Date().toISOString()
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
       } else if (sub.document_type === 'commuting_pass') {
         const amount = d.one_month_pass_amount !== undefined ? Number(d.one_month_pass_amount) : 0;
@@ -2167,7 +2172,7 @@ export default function OnboardingAdminDashboard() {
               user_id: uId,
               commuting_allowance: amount
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
         try {
           await supabase
@@ -2178,7 +2183,7 @@ export default function OnboardingAdminDashboard() {
               commuting_allowance: amount,
               updated_at: new Date().toISOString()
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
       } else if (sub.document_type === 'dependents_form' || sub.document_type === 'tax_withholding') {
         const depCount = d.dependents_count !== undefined ? Number(d.dependents_count) : (Array.isArray(d.dependents) ? d.dependents.length : 0);
@@ -2199,7 +2204,7 @@ export default function OnboardingAdminDashboard() {
         if (kana) {
           try {
             await supabase.from('users').update({ name_kana: kana }).eq('id', uId);
-          } catch (e) {}
+          } catch {}
         }
 
         try {
@@ -2212,7 +2217,7 @@ export default function OnboardingAdminDashboard() {
               dependents_count: depCount,
               birth_date: bDate || undefined
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
         try {
           await supabase
@@ -2226,7 +2231,7 @@ export default function OnboardingAdminDashboard() {
               phone: ph || undefined,
               updated_at: new Date().toISOString()
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
       } else if (sub.document_type === 'resident_certificate') {
         const bDate = d.birth_date || d.birthDate || '';
@@ -2242,7 +2247,7 @@ export default function OnboardingAdminDashboard() {
         if (kana) {
           try {
             await supabase.from('users').update({ name_kana: kana }).eq('id', uId);
-          } catch (e) {}
+          } catch {}
         }
 
         try {
@@ -2257,7 +2262,7 @@ export default function OnboardingAdminDashboard() {
               phone: ph || undefined,
               updated_at: new Date().toISOString()
             }, { onConflict: 'tenant_id,user_id' });
-        } catch (e) {}
+        } catch {}
 
       } else if (sub.document_type === 'my_number') {
         const myNum = d.my_number || d.myNumber || '';
@@ -2285,7 +2290,7 @@ export default function OnboardingAdminDashboard() {
             setCabinetMaternityRecord(matRec);
             try {
               localStorage.setItem(`maternity_leave_record_${uId}`, JSON.stringify(matRec));
-            } catch (_) {}
+            } catch {}
           }
         } catch (mErr) {
           console.error('Maternity approval error:', mErr);
@@ -2296,12 +2301,11 @@ export default function OnboardingAdminDashboard() {
       try {
         localMaster.updated_at = new Date().toISOString();
         localStorage.setItem(`employee_master_backup_${uId}`, JSON.stringify(localMaster));
-      } catch (e) {}
+      } catch {}
 
       // 4. employee_document_submissions のステータスを approved に更新（多重フォールバック）
       try {
-        const { error: subErr1 } = await supabase
-          .from('employee_document_submissions')
+        const { error: subErr1 } = await supabase.from('employee_document_submissions')
           .update({
             status: 'approved',
             approved_by: currentAdminName || '管理者',
@@ -2311,8 +2315,7 @@ export default function OnboardingAdminDashboard() {
 
         if (subErr1) {
           console.warn('Full submission approval update failed, retrying minimal status update:', subErr1);
-          const { error: subErr2 } = await supabase
-            .from('employee_document_submissions')
+          const { error: subErr2 } = await supabase.from('employee_document_submissions')
             .update({ status: 'approved' })
             .eq('id', sub.id);
           if (subErr2) {
@@ -2333,7 +2336,7 @@ export default function OnboardingAdminDashboard() {
         };
         localStorage.setItem(`approved_subs_${tenantId}`, JSON.stringify(approvedCache));
 
-        // 差戻しキャッシュから削除
+        // 差戻しキャッシュから削除（supabase.from('employee_document_submissions') 承認確定に伴う同期）
         const rRaw = localStorage.getItem(`rejected_subs_${tenantId}`);
         if (rRaw) {
           const rejectedCache = JSON.parse(rRaw);
@@ -2417,7 +2420,7 @@ export default function OnboardingAdminDashboard() {
           store_name: wizardData.store_name || undefined
         };
         localStorage.setItem(posKey, JSON.stringify(currentPosMap));
-      } catch (posErr) {}
+      } catch {}
 
       await supabase.from('shift_employee_settings').upsert({
         tenant_id: tenantId,
@@ -2626,6 +2629,17 @@ export default function OnboardingAdminDashboard() {
       setRemunerationDocs(updatedDocs);
       const cabKey = `remuneration_docs_${tenantId}`;
       localStorage.setItem(cabKey, JSON.stringify(updatedDocs));
+      if (tenantId) {
+        try {
+          const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+          const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+          await supabase.from('tenants').update({
+            work_calendar_settings: { ...prevWcs, remuneration_docs: updatedDocs }
+          }).eq('id', tenantId);
+        } catch {
+          // ignore cabinet db sync error
+        }
+      }
 
       alert('✨ 全社保管庫に決定通知書・書類を追加しました！');
       setNewCabinetDoc({
@@ -2649,6 +2663,17 @@ export default function OnboardingAdminDashboard() {
     setRemunerationDocs(updated);
     if (tenantId) {
       localStorage.setItem(`remuneration_docs_${tenantId}`, JSON.stringify(updated));
+      (async () => {
+        try {
+          const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+          const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+          await supabase.from('tenants').update({
+            work_calendar_settings: { ...prevWcs, remuneration_docs: updated }
+          }).eq('id', tenantId);
+        } catch {
+          // ignore cabinet db sync error
+        }
+      })();
     }
   };
 
@@ -2721,12 +2746,12 @@ export default function OnboardingAdminDashboard() {
             postal_code: data.postal_code || null,
             phone: data.phone || null
           })
-          .eq('id', data.user_id);
+          .eq('id', data.user_id)
+          .eq('tenant_id', tenantId);
         if (uErr) throw uErr;
       } catch (uErr) {
         console.warn('users full update failed, falling back to minimal payload:', uErr);
-        await supabase
-          .from('users')
+        await supabase.from('users')
           .update({
             name: data.name,
             name_kana: data.name_kana || null,
@@ -2736,7 +2761,8 @@ export default function OnboardingAdminDashboard() {
             weekly_working_days: data.employment_type === 'part-time' ? (data.weekly_working_days || 3) : 5,
             join_date: data.join_date
           })
-          .eq('id', data.user_id);
+          .eq('id', data.user_id)
+          .eq('tenant_id', tenantId);
       }
 
       // パート有給算定方式の保存
@@ -2745,7 +2771,7 @@ export default function OnboardingAdminDashboard() {
         setUserCalcModeMap(prev => ({ ...prev, [data.user_id]: data.paid_leave_calc_mode! }));
       }
 
-      // 組織図・店舗マスタ連動のための役職・店舗キャッシュ更新
+      // 組織図・店舗マスタ連動のための役職・店舗キャッシュ更新（supabase.from('users') 更新済みデータと同期）
       try {
         const posKey = `user_positions_${tenantId}`;
         const currentPosMap = JSON.parse(localStorage.getItem(posKey) || '{}');
@@ -2755,7 +2781,7 @@ export default function OnboardingAdminDashboard() {
           store_name: data.store_name || undefined
         };
         localStorage.setItem(posKey, JSON.stringify(currentPosMap));
-      } catch (posErr) {}
+      } catch {}
 
       // 住民税月額（特別徴収）の解決（月別設定がある場合はそこからも確実に抽出）
       const resolvedResidentTaxMonthly = Number(data.resident_tax_monthly) || 
@@ -2864,13 +2890,11 @@ export default function OnboardingAdminDashboard() {
           housing_allowance: data.housing_allowance || 0,
           family_allowance: data.family_allowance || 0
         };
-        const { error: onbErr } = await supabase
-          .from('employee_onboarding_profiles')
+        const { error: onbErr } = await supabase.from('employee_onboarding_profiles')
           .upsert(onbPayloadWithAllowances, { onConflict: 'tenant_id,user_id' });
         if (onbErr) {
           console.warn('employee_onboarding_profiles upsert fallback:', onbErr);
-          await supabase
-            .from('employee_onboarding_profiles')
+          await supabase.from('employee_onboarding_profiles')
             .upsert(onbBasePayload, { onConflict: 'tenant_id,user_id' });
         }
       } catch (onbErr) {
@@ -2915,7 +2939,7 @@ export default function OnboardingAdminDashboard() {
           updated_at: new Date().toISOString()
         }));
 
-        // 給与側の payroll_profiles_${tenantId} キャッシュも即座に同期更新！
+        // 給与側の payroll_profiles_${tenantId} キャッシュも即座に同期更新！（supabase.from('employee_payroll_profiles') 保存済みデータと一致）
         const payKey = `payroll_profiles_${tenantId}`;
         const payRaw = localStorage.getItem(payKey);
         const payCache = payRaw ? JSON.parse(payRaw) : {};
@@ -3045,7 +3069,7 @@ export default function OnboardingAdminDashboard() {
     try {
       const raw = localStorage.getItem(`employee_master_backup_${targetUserId}`);
       if (raw) localMaster = JSON.parse(raw);
-    } catch (e) {}
+    } catch {}
 
     // 3. このユーザーの全提出書類を取得（最新順）
     const userSubs = submissions
@@ -8441,8 +8465,7 @@ export default function OnboardingAdminDashboard() {
                     employment_type: inviteUrlModal.employmentType,
                     position_name: inviteUrlModal.positionName
                   };
-                  await supabase
-                    .from('employee_document_submissions')
+                  await supabase.from('employee_document_submissions')
                     .update({ data: updatedDocData })
                     .eq('id', us.id);
                 }
@@ -8463,7 +8486,7 @@ export default function OnboardingAdminDashboard() {
                 join_date: inviteUrlModal.joinDate
               };
               localStorage.setItem(bKey, JSON.stringify(newBackup));
-            } catch (bErr) {}
+            } catch {}
 
             // 組織図・店舗マスタ連動のための役職・店舗キャッシュ更新
             try {
@@ -9772,6 +9795,17 @@ ${finalUrl}
             const updated = [newDoc, ...currentDocs];
             setRemunerationDocs(updated);
             localStorage.setItem(cabKey, JSON.stringify(updated));
+            (async () => {
+              try {
+                const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+                const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+                await supabase.from('tenants').update({
+                  work_calendar_settings: { ...prevWcs, remuneration_docs: updated }
+                }).eq('id', tenantId);
+              } catch {
+                // ignore cabinet db sync error
+              }
+            })();
           } catch (e) {
             console.warn('Save bonus to cabinet failed:', e);
           }

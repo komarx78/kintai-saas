@@ -1,3 +1,4 @@
+import { supabase } from './supabase';
 import type { SystemImprovementSuggestion } from './systemSupportManager';
 
 /**
@@ -120,11 +121,25 @@ function doPost(e) {
  * 通知設定の取得
  */
 export async function fetchNotificationSettings(): Promise<SystemNotificationSettings> {
+  try {
+    const { data: tid } = await supabase.rpc('get_user_tenant_id');
+    if (tid) {
+      const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tid).maybeSingle();
+      const wcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+      if (wcs.system_notification_settings && typeof wcs.system_notification_settings === 'object') {
+        const merged = { ...DEFAULT_NOTIFICATION_SETTINGS, ...wcs.system_notification_settings };
+        localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(merged));
+        return merged;
+      }
+    }
+  } catch {
+    // fallback to local
+  }
   const local = localStorage.getItem(SETTINGS_STORAGE_KEY);
   if (local) {
     try {
       return { ...DEFAULT_NOTIFICATION_SETTINGS, ...JSON.parse(local) };
-    } catch (e) { /* ignore */ }
+    } catch { /* ignore */ }
   }
   return DEFAULT_NOTIFICATION_SETTINGS;
 }
@@ -139,6 +154,18 @@ export async function saveNotificationSettings(settings: SystemNotificationSetti
   };
 
   localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(updated));
+  try {
+    const { data: tid } = await supabase.rpc('get_user_tenant_id');
+    if (tid) {
+      const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tid).maybeSingle();
+      const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+      await supabase.from('tenants').update({
+        work_calendar_settings: { ...prevWcs, system_notification_settings: updated }
+      }).eq('id', tid);
+    }
+  } catch {
+    // ignore DB sync error
+  }
   return true;
 }
 

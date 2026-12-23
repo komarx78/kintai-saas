@@ -33,7 +33,16 @@ const STORAGE_KEY = 'kap_master_rate_alert_settings_v1';
  */
 export const getMasterRateAlertSettings = async (): Promise<MasterRateAlertSettings> => {
   try {
-    // 1. LocalStorage を最優先参照（SSOT）
+    const { data: tid } = await supabase.rpc('get_user_tenant_id');
+    if (tid) {
+      const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tid).maybeSingle();
+      const wcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+      if (wcs.master_rate_alert_settings && typeof wcs.master_rate_alert_settings === 'object') {
+        const merged = { ...DEFAULT_MASTER_ALERT_SETTINGS, ...wcs.master_rate_alert_settings };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+        return merged;
+      }
+    }
     const local = localStorage.getItem(STORAGE_KEY);
     if (local) {
       return {
@@ -60,6 +69,14 @@ export const saveMasterRateAlertSettings = async (
     };
 
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+    const { data: tid } = await supabase.rpc('get_user_tenant_id');
+    if (tid) {
+      const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tid).maybeSingle();
+      const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+      await supabase.from('tenants').update({
+        work_calendar_settings: { ...prevWcs, master_rate_alert_settings: updated }
+      }).eq('id', tid);
+    }
     return { success: true };
   } catch (e: any) {
     return { success: false, error: e.message || '保存に失敗しました' };

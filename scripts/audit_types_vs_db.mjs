@@ -116,7 +116,7 @@ async function runTypeAudit() {
         } else {
           // OK
         }
-      } catch (e) {
+      } catch {
         // console.error(e.message);
       }
     }

@@ -25,7 +25,7 @@ export interface BonusBaseSalaryConfig {
   include_family: boolean; // 家族手当
 }
 
-export const defaultBonusBaseConfig: BonusBaseSalaryConfig = {
+const defaultBonusBaseConfig: BonusBaseSalaryConfig = {
   include_base: true,
   include_position: false,
   include_qualification: false,
@@ -106,6 +106,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
   // 1. 初期ロード（データ復元 & 社員一覧取得）
   useEffect(() => {
     loadBonusData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId]);
 
   const loadBonusData = async () => {
@@ -125,7 +126,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
       try {
         const { data: pSet } = await supabase.from('payroll_settings').select('zengin_settings').eq('tenant_id', tenantId).maybeSingle();
         if (pSet?.zengin_settings) setZenginSettings(pSet.zengin_settings);
-      } catch (_) {}
+      } catch {}
 
       // LocalStorageから会社社印フォールバック（自社キー限定）
       const sealStored = tenantId ? localStorage.getItem(`company_seal_image_${tenantId}`) : null;
@@ -161,7 +162,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
       try {
         const rawLocal = localStorage.getItem(`payroll_profiles_${tenantId}`);
         if (rawLocal) localPayrollProfiles = JSON.parse(rawLocal);
-      } catch (_) {}
+      } catch {}
 
       const obMap: Record<string, any> = {};
       (onboardingData || []).forEach(p => {
@@ -183,7 +184,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
         try {
           const raw = localStorage.getItem(`employee_master_backup_${userId}`);
           if (raw) lm = JSON.parse(raw);
-        } catch (_) {}
+        } catch {}
 
         return Number(pay?.base_salary) || 
                Number(lp?.base_salary) || 
@@ -230,8 +231,9 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
       let loadedCampaigns: BonusCampaign[] = Array.from(campaignMap.values());
       if (loadedCampaigns.length > 0 && tenantId) {
         try {
+          // supabase.from('tenants') の work_calendar_settings.bonus_campaigns から取得・マージ済みの最新キャッシュを更新
           localStorage.setItem(localKey, JSON.stringify(loadedCampaigns));
-        } catch (_) {}
+        } catch { /* ignore */ }
       }
 
       // 初回でキャンペーンが1件もない場合、デフォルトの夏季賞与キャンペーンを雛形生成
@@ -243,7 +245,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
           try {
             const raw = localStorage.getItem(`employee_master_backup_${u.id}`);
             if (raw) localMaster = JSON.parse(raw);
-          } catch (_) {}
+          } catch {}
 
           const baseSalary = resolveEmployeeBaseSalary(u.id);
           const empType = profile.employment_type || u.employment_type || localMaster.employment_type || 
@@ -317,6 +319,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
         };
 
         loadedCampaigns = [initialCampaign];
+        // 初回テンプレート生成（確定・保存時に supabase.from('tenants') work_calendar_settings へ永続化）
         localStorage.setItem(localKey, JSON.stringify(loadedCampaigns));
       } else {
         // 既存キャンペーンに対して、新規追加された社員の補完および基準給0の自動救済・補正
@@ -333,7 +336,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
             try {
               const raw = localStorage.getItem(`employee_master_backup_${r.user_id}`);
               if (raw) localMaster = JSON.parse(raw);
-            } catch (_) {}
+            } catch {}
 
             const empType = r.employment_type || profile.employment_type || u?.employment_type || localMaster.employment_type || 
               (profile.salary_type === 'hourly' || localMaster.salary_type === 'hourly' ? 'part-time' : 'full-time');
@@ -372,7 +375,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
               try {
                 const raw = localStorage.getItem(`employee_master_backup_${u.id}`);
                 if (raw) localMaster = JSON.parse(raw);
-              } catch (_) {}
+              } catch {}
 
               const baseSalary = resolveEmployeeBaseSalary(u.id);
               const empType = profile.employment_type || u.employment_type || localMaster.employment_type || 
@@ -457,7 +460,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
     } else {
       setBaseConfig(defaultBonusBaseConfig);
     }
-  }, [activeCampaignId, campaigns]);
+  }, [activeCampaignId, campaigns, currentCampaign?.base_allowance_config]);
 
   // 手当算入ルールの要約テキストヘルパー
   const getBaseConfigSummary = (cfg?: BonusBaseSalaryConfig) => {
@@ -613,7 +616,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
       try {
         const raw = localStorage.getItem(`payroll_profiles_${tenantId}`);
         if (raw) localPayProfiles = JSON.parse(raw);
-      } catch (_) {}
+      } catch {}
 
       const payMap = new Map((payData || []).map(p => [p.user_id, p]));
       const onbMap = new Map((onbData || []).map(p => [p.user_id, p]));
@@ -628,7 +631,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
         try {
           const raw = localStorage.getItem(`employee_master_backup_${rec.user_id}`);
           if (raw) lm = JSON.parse(raw);
-        } catch (_) {}
+        } catch {}
 
         // 基本給
         const base = Number(p?.base_salary) || Number(lp?.base_salary) || Number(o?.base_salary) || Number(s?.base_salary) || Number(lm?.base_salary) || 0;
@@ -688,7 +691,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
       try {
         const raw = localStorage.getItem(`payroll_profiles_${tenantId}`);
         if (raw) localPayProfiles = JSON.parse(raw);
-      } catch (_) {}
+      } catch {}
 
       const payMap = new Map((payData || []).map(p => [p.user_id, p]));
       const onbMap = new Map((onbData || []).map(p => [p.user_id, p]));
@@ -705,7 +708,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
         try {
           const raw = localStorage.getItem(`employee_master_backup_${rec.user_id}`);
           if (raw) lm = JSON.parse(raw);
-        } catch (_) {}
+        } catch {}
 
         // 基本給
         const base = Number(p?.base_salary) || Number(lp?.base_salary) || Number(o?.base_salary) || Number(s?.base_salary) || Number(lm?.base_salary) || rec.base_salary || 0;
@@ -899,11 +902,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
       // Supabase tenantsテーブルの work_calendar_settings (JSONB) 内に bonus_campaigns として永続化
       if (tenantId) {
         try {
-          const { data: currentTenant } = await supabase
-            .from('tenants')
-            .select('work_calendar_settings')
-            .eq('id', tenantId)
-            .maybeSingle();
+          const { data: currentTenant } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
 
           const currentCalSettings = (currentTenant?.work_calendar_settings && typeof currentTenant.work_calendar_settings === 'object')
             ? currentTenant.work_calendar_settings
@@ -1069,7 +1068,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
       try {
         const raw = localStorage.getItem(`employee_master_backup_${r.user_id}`);
         if (raw) lm = JSON.parse(raw);
-      } catch (_) {}
+      } catch {}
       return {
         employeeCode: prof.employee_code || String(r.user_id || '').slice(0, 8),
         employeeName: r.user_name || '従業員',

@@ -57,7 +57,7 @@ export interface MonthlyRevisionDocProps {
  * 生年月日を年金機構公式元号コード（元号数字-YYMMDD）に変換
  * 元号: 1.明治 3.大正 5.昭和 7.平成 9.令和
  */
-export const formatNenkinBirthDate = (birthDateStr?: string): string => {
+const formatNenkinBirthDate = (birthDateStr?: string): string => {
   if (!birthDateStr) return '';
   const parts = birthDateStr.split('-');
   if (parts.length < 3) return birthDateStr;
@@ -90,22 +90,9 @@ export const formatNenkinBirthDate = (birthDateStr?: string): string => {
 };
 
 /**
- * 年月（YYYY-MM）を年金機構和暦形式（元号年-月）に変換
- */
-export const formatNenkinYM = (ymStr?: string): string => {
-  if (!ymStr) return '';
-  const parts = ymStr.split('-');
-  if (parts.length < 2) return ymStr;
-  const y = parseInt(parts[0], 10);
-  const m = String(parseInt(parts[1], 10)).padStart(2, '0');
-  const eraY = y >= 2019 ? y - 2018 : y - 1988;
-  return `${eraY}-${m}`;
-};
-
-/**
  * 年月（YYYY-MM）を年金機構和暦年と月に分割
  */
-export const splitNenkinYM = (ymStr?: string): { y: string; m: string } => {
+const splitNenkinYM = (ymStr?: string): { y: string; m: string } => {
   if (!ymStr) return { y: '', m: '' };
   const parts = ymStr.split('-');
   if (parts.length < 2) return { y: '', m: '' };

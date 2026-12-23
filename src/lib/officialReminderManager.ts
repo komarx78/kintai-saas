@@ -202,6 +202,18 @@ export const getOfficialReminderSettings = async (tenantId: string): Promise<Off
   if (!tenantId) return DEFAULT_OFFICIAL_REMINDER_SETTINGS;
   try {
     // 1. LocalStorage を最優先参照
+    // 1. 実DB（tenants.work_calendar_settings.official_reminder_settings）を最優先参照（SSOT）
+    const { data: tenant } = await supabase.from('tenants').select('id, representative_name, work_calendar_settings').eq('id', tenantId).maybeSingle();
+    const wcs = ((tenant?.work_calendar_settings as Record<string, any>) || {});
+    if (wcs.official_reminder_settings && typeof wcs.official_reminder_settings === 'object') {
+      const merged = {
+        ...DEFAULT_OFFICIAL_REMINDER_SETTINGS,
+        ...wcs.official_reminder_settings
+      };
+      localStorage.setItem(`${STORAGE_KEY_PREFIX}${tenantId}`, JSON.stringify(merged));
+      return merged;
+    }
+
     const local = localStorage.getItem(`${STORAGE_KEY_PREFIX}${tenantId}`);
     if (local) {
       try {
@@ -209,16 +221,12 @@ export const getOfficialReminderSettings = async (tenantId: string): Promise<Off
           ...DEFAULT_OFFICIAL_REMINDER_SETTINGS,
           ...JSON.parse(local)
         };
-      } catch (_) {}
+      } catch {
+        // ignore parse error
+      }
     }
 
     // 2. テナント実在カラム（representative_name）から初期値を構築
-    const { data: tenant } = await supabase
-      .from('tenants')
-      .select('id, representative_name')
-      .eq('id', tenantId)
-      .maybeSingle();
-
     return {
       ...DEFAULT_OFFICIAL_REMINDER_SETTINGS,
       recipient_emails: [],
@@ -231,7 +239,7 @@ export const getOfficialReminderSettings = async (tenantId: string): Promise<Off
 };
 
 /**
- * 宛先マスタ設定の保存（LocalStorage 永続化）
+ * 宛先マスタ設定の保存（Supabase実DB ＋ LocalStorage キャッシュ永続化）
  */
 export const saveOfficialReminderSettings = async (
   tenantId: string,
@@ -244,8 +252,16 @@ export const saveOfficialReminderSettings = async (
       updated_at: new Date().toISOString()
     };
 
-    // 1. LocalStorageへ即時保存（SSOT）
     localStorage.setItem(`${STORAGE_KEY_PREFIX}${tenantId}`, JSON.stringify(updated));
+
+    const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+    const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+    await supabase.from('tenants').update({
+      work_calendar_settings: {
+        ...prevWcs,
+        official_reminder_settings: updated
+      }
+    }).eq('id', tenantId);
 
     return { success: true };
   } catch (e: any) {
@@ -273,8 +289,26 @@ const checkCooldown = (tenantId: string, eventId: string): boolean => {
 
 const recordCooldown = (tenantId: string, eventId: string) => {
   try {
+    const sentIso = new Date().toISOString();
     const key = `kap_reminder_cooldown_${tenantId}_${eventId}`;
-    localStorage.setItem(key, new Date().toISOString());
+    localStorage.setItem(key, sentIso);
+    if (tenantId) {
+      (async () => {
+        try {
+          const { data: tRow } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
+          const prevWcs = ((tRow?.work_calendar_settings as Record<string, any>) || {});
+          const prevCd = ((prevWcs.reminder_cooldowns as Record<string, string>) || {});
+          await supabase.from('tenants').update({
+            work_calendar_settings: {
+              ...prevWcs,
+              reminder_cooldowns: { ...prevCd, [eventId]: sentIso }
+            }
+          }).eq('id', tenantId);
+        } catch {
+          // ignore cooldown db sync error
+        }
+      })();
+    }
   } catch (e) {
     console.warn('Failed to record cooldown:', e);
   }

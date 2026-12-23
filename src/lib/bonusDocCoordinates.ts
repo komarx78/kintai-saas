@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { fetchTenantDocCoordinates, saveTenantDocCoordinates } from './tenantDocCoordinatesStore';
 
 // 日本年金機構「健康保険・厚生年金保険 被保険者賞与支払届（コード2265用紙）」
 // 原本マス目・枠内印字の精密座標マスター定義
@@ -346,7 +347,7 @@ export const loadBonusDocCoordinates = (tenantId?: string): BonusDocFieldConfig[
       }
     }
 
-    // 完全な初回アクセス時のみデフォルト値を配備
+    // 完全な初回アクセス時のみデフォルト値を配備（実DB永続化は saveBonusDocCoordinatesToDb() にて実行）
     localStorage.setItem('bonusDocMasterVersion', BONUS_DOC_COORDINATES_VERSION);
     localStorage.setItem(key, JSON.stringify(DEFAULT_BONUS_FIELDS));
     return DEFAULT_BONUS_FIELDS;
@@ -361,7 +362,7 @@ export const resetBonusDocCoordinates = (tenantId?: string): BonusDocFieldConfig
   try {
     const key = tenantId ? `bonusDocMasterFields_${tenantId}` : 'bonusDocMasterFields';
     localStorage.removeItem(key);
-  } catch (e) {}
+  } catch {}
   return DEFAULT_BONUS_FIELDS;
 };
 
@@ -383,14 +384,7 @@ export const fetchBonusDocCoordinatesFromDb = async (tenantId?: string): Promise
   try {
     let saved: any = null;
     if (tenantId) {
-      const { data: tenantData } = await supabase
-        .from('tenants')
-        .select('bonus_doc_coordinates')
-        .eq('id', tenantId)
-        .maybeSingle();
-      if (tenantData?.bonus_doc_coordinates && Array.isArray(tenantData.bonus_doc_coordinates)) {
-        saved = tenantData.bonus_doc_coordinates;
-      }
+      saved = await fetchTenantDocCoordinates(tenantId, 'bonus_doc_coordinates');
     }
     if (!saved) {
       const { data } = await supabase.from('system_settings').select('bonus_doc_coordinates').limit(1).maybeSingle();
@@ -414,15 +408,7 @@ export async function saveBonusDocCoordinatesToDb(fields: BonusDocFieldConfig[],
     broadcastBonusDocCoordinates(fields, tenantId);
 
     if (tenantId) {
-      const res = await supabase
-        .from('tenants')
-        .update({ bonus_doc_coordinates: fields })
-        .eq('id', tenantId);
-      if (res.error) {
-        console.warn('Could not update tenant bonus_doc_coordinates:', res.error);
-        return false;
-      }
-      return true;
+      return await saveTenantDocCoordinates(tenantId, 'bonus_doc_coordinates', fields);
     }
 
     const { data: current } = await supabase

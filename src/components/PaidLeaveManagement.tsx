@@ -15,16 +15,6 @@ import {
   saveUserPaidLeaveCalcMode
 } from '../lib/paidLeaveCalculation';
 
-// 後方互換ラッパー
-export function calculateStatutoryLeave(
-  joinDateStr: string | null | undefined, 
-  employmentType: string = '正社員', 
-  weeklyDays: number = 5, 
-  targetDate: Date = new Date()
-) {
-  return calculateStatutoryLeaveWithMode(joinDateStr, employmentType, weeklyDays, 'contract_fixed', [], targetDate);
-}
-
 interface PaidLeaveManagementProps {
   tenantId: string | null;
   onRefreshEmployees?: () => void;
@@ -134,6 +124,7 @@ export const PaidLeaveManagement: React.FC<PaidLeaveManagementProps> = ({ tenant
 
   useEffect(() => {
     fetchData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId]);
 
   // 従業員ごとの有給分析・自動算定データを統合（契約固定 ＆ 実績逆算ハイブリッド対応）

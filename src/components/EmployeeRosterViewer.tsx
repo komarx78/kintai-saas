@@ -188,7 +188,7 @@ export const EmployeeRosterViewer: React.FC<EmployeeRosterViewerProps> = ({
     try {
       const saved = localStorage.getItem(`roster_custom_${tenantId}`);
       if (saved) setEmpCustomData(JSON.parse(saved));
-    } catch (_) {}
+    } catch {}
   }, [tenantId]);
 
   // 部門一覧の抽出

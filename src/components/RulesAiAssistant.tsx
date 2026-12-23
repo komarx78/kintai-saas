@@ -116,7 +116,7 @@ export const RulesAiAssistant: React.FC<RulesAiAssistantProps> = ({ tenantId, us
         ...newMessages,
         { role: 'assistant', content: aiResponse }
       ]);
-    } catch (err: any) {
+    } catch {
       setMessages([
         ...newMessages,
         { role: 'assistant', content: 'エラーが発生しました。もう一度お試しください。' }

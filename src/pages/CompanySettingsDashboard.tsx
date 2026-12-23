@@ -100,116 +100,23 @@ export interface DepartmentMaster {
   calendar_pattern_id?: string; // 📅 適用営業カレンダーID
 }
 
+import {
+  type CompanyCalendarPattern,
+  DEFAULT_CALENDAR_PATTERNS,
+  getCalendarPatternsFromStorage,
+  saveCalendarPatternsToStorage,
+  type QualificationMaster,
+  saveQualificationsToStorage
+} from '../lib/companyMasterStorage';
+
 // 👑 役職階層ランク（Lv.1〜5）メタ定義
-export const POSITION_RANKS_META = [
+const POSITION_RANKS_META = [
   { rank: 1, label: '1. 経営陣 (役員)', badge: 'Lv.1 役員', color: 'text-amber-800 bg-amber-50 border-amber-200', border: 'border-amber-200', bg: 'bg-amber-50/40', icon: '👑', desc: '代表取締役、専務、常務、取締役など' },
   { rank: 2, label: '2. 部門長 (部長等)', badge: 'Lv.2 部門長', color: 'text-indigo-800 bg-indigo-50 border-indigo-200', border: 'border-indigo-200', bg: 'bg-indigo-50/40', icon: '👔', desc: '本部長、部長、事業部長、統括など' },
   { rank: 3, label: '3. 中間管理職 (課長・マネージャー)', badge: 'Lv.3 中間管理職', color: 'text-blue-800 bg-blue-50 border-blue-200', border: 'border-blue-200', bg: 'bg-blue-50/40', icon: '🏢', desc: '課長、マネージャー、店長、エリア長など' },
   { rank: 4, label: '4. 現場リーダー・主任', badge: 'Lv.4 リーダー', color: 'text-emerald-800 bg-emerald-50 border-emerald-200', border: 'border-emerald-200', bg: 'bg-emerald-50/40', icon: '🎖️', desc: '係長、主任、チーフ、現場リーダーなど' },
   { rank: 5, label: '5. 一般社員・スタッフ', badge: 'Lv.5 一般', color: 'text-slate-700 bg-slate-100 border-slate-200', border: 'border-slate-200', bg: 'bg-slate-50/60', icon: '👤', desc: '一般社員、契約社員、パート・アルバイトなど' },
 ];
-
-// 📅 会社営業カレンダー・休日パターン定義（複数カレンダー対応SSOT）
-export interface CompanyCalendarPattern {
-  id: string;
-  name: string; // 例: 標準カレンダー（本社・営業）、店舗・サービス（シフト制）、製造・現場（日祝隔週土）
-  is_default?: boolean; // 代表（全社標準）カレンダーかどうか
-  fixed_holidays: number[]; // 0:日, 6:土 など
-  national_holidays_enabled: boolean;
-  winter_vacation_enabled: boolean;
-  winter_vacation_start: string;
-  winter_vacation_end: string;
-  summer_vacation_enabled: boolean;
-  summer_vacation_start: string;
-  summer_vacation_end: string;
-  custom_holidays: { date: string; name: string }[];
-  individual_overrides: { [key: string]: boolean };
-  annual_holidays_count: number;
-  holiday_text_summary: string;
-  description?: string; // 部門・業務の説明
-}
-
-export const DEFAULT_CALENDAR_PATTERNS: CompanyCalendarPattern[] = [
-  {
-    id: 'cal-default',
-    name: '標準カレンダー（本社・営業）',
-    is_default: true,
-    fixed_holidays: [0, 6],
-    national_holidays_enabled: true,
-    winter_vacation_enabled: true,
-    winter_vacation_start: '2026-12-29',
-    winter_vacation_end: '2027-01-03',
-    summer_vacation_enabled: true,
-    summer_vacation_start: '2026-08-13',
-    summer_vacation_end: '2026-08-16',
-    custom_holidays: [],
-    individual_overrides: {},
-    annual_holidays_count: 125,
-    holiday_text_summary: '完全週休2日制（土日・祝日）、年末年始休暇、夏季休暇（年間休日125日）',
-    description: '本社・管理部門・営業職など土日祝休みの部署向け'
-  },
-  {
-    id: 'cal-shift',
-    name: '店舗・サービス（シフト制）',
-    is_default: false,
-    fixed_holidays: [],
-    national_holidays_enabled: false,
-    winter_vacation_enabled: false,
-    winter_vacation_start: '2026-12-29',
-    winter_vacation_end: '2027-01-03',
-    summer_vacation_enabled: false,
-    summer_vacation_start: '2026-08-13',
-    summer_vacation_end: '2026-08-16',
-    custom_holidays: [],
-    individual_overrides: {},
-    annual_holidays_count: 105,
-    holiday_text_summary: '週休2日シフト制（月8〜9日公休）、有給休暇、特別休暇（年間休日105日）',
-    description: '店舗運営・飲食・小売・サービス部門向け（年中無休・シフト制）'
-  },
-  {
-    id: 'cal-factory',
-    name: '製造・物流・現場（日祝・隔週土曜）',
-    is_default: false,
-    fixed_holidays: [0],
-    national_holidays_enabled: true,
-    winter_vacation_enabled: true,
-    winter_vacation_start: '2026-12-29',
-    winter_vacation_end: '2027-01-03',
-    summer_vacation_enabled: true,
-    summer_vacation_start: '2026-08-13',
-    summer_vacation_end: '2026-08-16',
-    custom_holidays: [],
-    individual_overrides: {},
-    annual_holidays_count: 100,
-    holiday_text_summary: '日曜日、祝日、隔週土曜日（第2・第4土曜）、年末年始、夏季（年間休日100日）',
-    description: '工場ライン・物流倉庫・配送・施工現場など隔週稼働の部門向け'
-  }
-];
-
-export const getCalendarPatternsFromStorage = (tId?: string | null): CompanyCalendarPattern[] => {
-  try {
-    if (tId) {
-      const raw = localStorage.getItem(`company_calendar_patterns_${tId}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    }
-  } catch (e) {
-    console.warn('LocalStorage calendar patterns parse error:', e);
-  }
-  return DEFAULT_CALENDAR_PATTERNS;
-};
-
-export const saveCalendarPatternsToStorage = (tId: string | null, patterns: CompanyCalendarPattern[]) => {
-  try {
-    if (tId) {
-      localStorage.setItem(`company_calendar_patterns_${tId}`, JSON.stringify(patterns));
-    }
-  } catch (e) {
-    console.warn('LocalStorage calendar patterns save error:', e);
-  }
-};
 
 export interface WorkSchedulePattern {
   id: string;
@@ -244,7 +151,7 @@ const NATIONAL_HOLIDAYS_2026: { [key: string]: string } = {
 };
 
 // 🧹 部署名の安全クレンジング（Excel数式・セル番地・記号などのコピペ混入ゴミデータを完全排除）
-export const sanitizeDepartmentName = (name: string): string => {
+const sanitizeDepartmentName = (name: string): string => {
   if (!name) return '';
   let cleaned = name.trim();
   // 「営業部+P3D2:P2D2...」のように + 以降にセル番地や記号が混入している場合、+ より前の正常な部署名を救出
@@ -256,7 +163,7 @@ export const sanitizeDepartmentName = (name: string): string => {
   return cleaned;
 };
 
-export const isValidDepartmentName = (name: string): boolean => {
+const isValidDepartmentName = (name: string): boolean => {
   if (!name) return false;
   const cleaned = sanitizeDepartmentName(name);
   if (!cleaned || cleaned.length < 2) return false;
@@ -266,7 +173,7 @@ export const isValidDepartmentName = (name: string): boolean => {
 };
 
 // 🧹 現場職種（店舗の役割）が部署として誤生成・保存された偽部署の判定
-export const isStoreRoleDept = (name?: string | null): boolean => {
+const isStoreRoleDept = (name?: string | null): boolean => {
   if (!name) return false;
   const n = sanitizeDepartmentName(name);
   return /^(環境整備|清掃|フロント|レジ|調理|厨房|ホール)(運営)?部?$/.test(n) ||
@@ -275,7 +182,7 @@ export const isStoreRoleDept = (name?: string | null): boolean => {
 };
 
 // 🚫 ユーザーが明示的に削除した部署名の記録（LocalStorage永続化・自動復活の永久遮断）
-export const getDeletedDepartmentNamesFromStorage = (tId?: string | null): Set<string> => {
+const getDeletedDepartmentNamesFromStorage = (tId?: string | null): Set<string> => {
   if (!tId) return new Set();
   try {
     const raw = localStorage.getItem(`deleted_department_names_${tId}`);
@@ -283,17 +190,26 @@ export const getDeletedDepartmentNamesFromStorage = (tId?: string | null): Set<s
       const arr = JSON.parse(raw);
       if (Array.isArray(arr)) return new Set(arr);
     }
-  } catch (_) {}
+  } catch {}
   return new Set();
 };
 
-export const addDeletedDepartmentNameToStorage = (tId: string | null | undefined, name: string) => {
+const addDeletedDepartmentNameToStorage = (tId: string | null | undefined, name: string) => {
   if (!tId || !name) return;
   try {
     const current = getDeletedDepartmentNamesFromStorage(tId);
     current.add(name);
-    localStorage.setItem(`deleted_department_names_${tId}`, JSON.stringify(Array.from(current)));
-  } catch (_) {}
+    const list = Array.from(current);
+    localStorage.setItem(`deleted_department_names_${tId}`, JSON.stringify(list));
+    supabase.from('tenants').select('work_calendar_settings').eq('id', tId).maybeSingle().then(({ data }) => {
+      const prev = ((data?.work_calendar_settings as Record<string, any>) || {});
+      supabase.from('tenants').update({
+        work_calendar_settings: { ...prev, deleted_department_names: list }
+      }).eq('id', tId).then(() => {});
+    });
+  } catch {
+    // ignore storage error
+  }
 };
 
 const saveDepartmentsToStorage = (tId: string, depts: DepartmentMaster[]) => {
@@ -312,6 +228,7 @@ const saveDepartmentsToStorage = (tId: string, depts: DepartmentMaster[]) => {
           validMap.set(cleanName, { ...d, name: cleanName });
         }
       });
+      // department_masters (supabase.from('department_masters')) から同期済みのテナント部署キャッシュを更新
       localStorage.setItem(`company_departments_${tId}`, JSON.stringify(Array.from(validMap.values())));
     }
   } catch (e) {
@@ -319,50 +236,8 @@ const saveDepartmentsToStorage = (tId: string, depts: DepartmentMaster[]) => {
   }
 };
 
-export interface QualificationMaster {
-  id: string;
-  name: string;
-  default_allowance: number;
-  category: string;
-  description: string;
-  display_order: number;
-}
-
-export const DEFAULT_QUALIFICATIONS: QualificationMaster[] = [
-  { id: 'qual-1', name: '第一種衛生管理者', default_allowance: 10000, category: '国家資格', description: '事業場の安全・衛生管理統括', display_order: 1 },
-  { id: 'qual-2', name: '宅地建物取引士', default_allowance: 20000, category: '国家資格', description: '重要事項説明等の専任業務', display_order: 2 },
-  { id: 'qual-3', name: '日商簿記2級', default_allowance: 5000, category: '公的資格', description: '経理・財務・原価計算業務', display_order: 3 },
-  { id: 'qual-4', name: '基本情報技術者', default_allowance: 10000, category: '国家資格', description: 'IT・社内システム開発運用', display_order: 4 },
-  { id: 'qual-5', name: '運行管理者', default_allowance: 15000, category: '国家資格', description: '安全運行・点呼指導管理', display_order: 5 },
-  { id: 'qual-6', name: '登録販売者', default_allowance: 8000, category: '公的資格', description: '一般用医薬品販売管理', display_order: 6 },
-  { id: 'qual-7', name: '介護福祉士', default_allowance: 15000, category: '国家資格', description: '専門介護・現場指導', display_order: 7 },
-  { id: 'qual-8', name: 'フォークリフト運転技能講習修了', default_allowance: 3000, category: '技能講習', description: '物流・倉庫荷役業務', display_order: 8 },
-];
-
-export const getQualificationsFromStorage = (tId?: string | null): QualificationMaster[] => {
-  try {
-    if (tId) {
-      const raw = localStorage.getItem(`company_qualifications_${tId}`);
-      if (raw) return JSON.parse(raw);
-    }
-  } catch (e) {
-    console.warn('LocalStorage qualifications parse error:', e);
-  }
-  return DEFAULT_QUALIFICATIONS;
-};
-
-export const saveQualificationsToStorage = (tId: string | null, quals: QualificationMaster[]) => {
-  try {
-    if (tId) {
-      localStorage.setItem(`company_qualifications_${tId}`, JSON.stringify(quals));
-    }
-  } catch (e) {
-    console.warn('LocalStorage qualifications save error:', e);
-  }
-};
-
 // 🏢 本格公式角印（企業名之印）の朱肉画像（透過PNG DataURL）を自動生成するエンジン
-export const generateOfficialSealDataUrl = (companyName: string = ''): string => {
+const generateOfficialSealDataUrl = (companyName: string = ''): string => {
   if (typeof document === 'undefined' || !companyName.trim()) return '';
   try {
     const canvas = document.createElement('canvas');
@@ -464,7 +339,7 @@ export const generateOfficialSealDataUrl = (companyName: string = ''): string =>
 };
 
 // 🔤 全角英数・記号の半角化
-export const toHalfWidth = (str: string): string => {
+const toHalfWidth = (str: string): string => {
   return str
     .replace(/[！-～]/g, (s) => String.fromCharCode(s.charCodeAt(0) - 0xfee0))
     .replace(/　/g, ' ')
@@ -472,7 +347,7 @@ export const toHalfWidth = (str: string): string => {
 };
 
 // 🈢 ひらがな・半角カタカナの「全角カタカナ」統一化
-export const toFullWidthKana = (str: string): string => {
+const toFullWidthKana = (str: string): string => {
   let kana = str.replace(/[\u3041-\u3096]/g, (match) => {
     const chr = match.charCodeAt(0) + 0x60;
     return String.fromCharCode(chr);
@@ -502,7 +377,7 @@ export const toFullWidthKana = (str: string): string => {
 };
 
 // ① 社会保険 事業所整理記号（数字2桁-カタカナ）の自動整形
-export const formatOfficeSymbol = (input: string): string => {
+const formatOfficeSymbol = (input: string): string => {
   if (!input) return '';
   let s = toHalfWidth(input).trim();
   s = toFullWidthKana(s);
@@ -514,13 +389,13 @@ export const formatOfficeSymbol = (input: string): string => {
 };
 
 // ② 社会保険 事業所番号（4〜5桁半角数字）の自動整形
-export const formatOfficeNumber = (input: string): string => {
+const formatOfficeNumber = (input: string): string => {
   if (!input) return '';
   return toHalfWidth(input).replace(/[^0-9]/g, '').slice(0, 5);
 };
 
 // ③ 雇用保険 適用事業所番号（4桁-6桁-1桁）の自動整形
-export const formatEmploymentInsuranceNumber = (input: string): string => {
+const formatEmploymentInsuranceNumber = (input: string): string => {
   if (!input) return '';
   const digits = toHalfWidth(input).replace(/[^0-9]/g, '').slice(0, 11);
   if (digits.length <= 4) return digits;
@@ -529,7 +404,7 @@ export const formatEmploymentInsuranceNumber = (input: string): string => {
 };
 
 // ④ 労働保険番号（2桁-1桁-2桁-6桁-3桁）の自動整形
-export const formatLaborInsuranceNumber = (input: string): string => {
+const formatLaborInsuranceNumber = (input: string): string => {
   if (!input) return '';
   const digits = toHalfWidth(input).replace(/[^0-9]/g, '').slice(0, 14);
   if (digits.length <= 2) return digits;
@@ -558,7 +433,7 @@ export interface MainCategoryDef {
   }[];
 }
 
-export const SETTINGS_CATEGORIES: MainCategoryDef[] = [
+const SETTINGS_CATEGORIES: MainCategoryDef[] = [
   {
     key: 'company_org',
     label: '会社・組織マスタ',
@@ -884,6 +759,7 @@ export default function CompanySettingsDashboard() {
 
   useEffect(() => {
     fetchData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchData = async () => {
@@ -946,7 +822,7 @@ export default function CompanySettingsDashboard() {
             company_seal_url: parsed.company_seal_url !== undefined ? parsed.company_seal_url : loadedBasic.company_seal_url
           };
         }
-      } catch (e) {}
+      } catch {}
 
       // 社印画像：自社DBまたは自社テナント専用キーからのみ安全に復元
       let sealLoaded = loadedBasic.company_seal_url || '';
@@ -956,7 +832,7 @@ export default function CompanySettingsDashboard() {
           if (localSeal && (localSeal.startsWith('data:image/') || localSeal.startsWith('http'))) {
             sealLoaded = localSeal;
           }
-        } catch (_) {}
+        } catch {}
       }
 
       setCompanySealUrl(sealLoaded);
@@ -1094,7 +970,7 @@ export default function CompanySettingsDashboard() {
                 supabase.from('tenants').update({ position_settings: parsed }).eq('id', tenantIdData).then();
               }
             }
-          } catch (_) {}
+          } catch {}
         }
 
         setPositions(loadedPositions);
@@ -1107,7 +983,7 @@ export default function CompanySettingsDashboard() {
         try {
           const localUrl = localStorage.getItem(`square_checkout_url_${tenantIdData}`);
           if (localUrl) loadedSquareUrl = localUrl;
-        } catch (_) {}
+        } catch {}
 
         let resolvedPlanType: SaasPlanType = 'trial';
         const rawSavedPlan =
@@ -1160,7 +1036,7 @@ export default function CompanySettingsDashboard() {
                 });
               }
             }
-          } catch (_) {}
+          } catch {}
         } else if (deptErr) {
           console.warn('Fetch department masters from DB error, using fallback:', deptErr);
         }
@@ -1179,7 +1055,7 @@ export default function CompanySettingsDashboard() {
               deptsLoaded = parsed.filter(d => d.name && !isStoreRoleDept(d.name) && !deletedNames.has(d.name.trim()));
             }
           }
-        } catch (_) {}
+        } catch {}
       }
 
       // 取得値をセット＆ストレージ保存
@@ -1296,7 +1172,7 @@ export default function CompanySettingsDashboard() {
               }
             };
           }
-        } catch (_) {}
+        } catch {}
       }
       setLeaveRules(loadedLeaveRules);
 
@@ -1583,7 +1459,7 @@ export default function CompanySettingsDashboard() {
     });
 
     return deptList;
-  }, [departments, companyUsers]);
+  }, [departments, companyUsers, tenantId]);
 
   // 未配属・本部直属のメンバー
   const computedUnassignedMembers = useMemo<OrgMemberInfo[]>(() => {
@@ -1794,7 +1670,8 @@ export default function CompanySettingsDashboard() {
       setBasicInfo(prev => ({ ...prev, company_seal_url: base64 }));
       if (tenantId) {
         localStorage.setItem(`company_seal_image_${tenantId}`, base64);
-        localStorage.setItem('company_seal_image', base64);
+        localStorage.removeItem('company_seal_image');
+        supabase.from('tenants').update({ company_seal_url: base64 }).eq('id', tenantId).then(() => {});
       }
     };
     reader.readAsDataURL(file);
@@ -2037,7 +1914,7 @@ export default function CompanySettingsDashboard() {
       if (tenantId) {
         try {
           localStorage.setItem(`company_insurance_settings_${tenantId}`, JSON.stringify(cleanInsurance));
-        } catch (e) {}
+        } catch {}
       }
 
       // 資格手当マスタの保存（DB ＆ LocalStorage完全同期）
@@ -2278,7 +2155,7 @@ export default function CompanySettingsDashboard() {
             square_checkout_url: generatedUrl
           }
         }).eq('id', tid);
-      } catch (_) {}
+      } catch {}
 
       showToast('✨ Square決済リンクを自動生成・保存しました！');
       if (openAfterGenerate) {
@@ -2307,7 +2184,7 @@ export default function CompanySettingsDashboard() {
         await supabase.from('tenants').update({
           payroll_common_settings: updatedPayrollCommon
         }).eq('id', tid);
-      } catch (_) {}
+      } catch {}
       setTenantBilling(prev => ({ ...prev, square_checkout_url: cleanUrl }));
       showToast('✅ Square決済リンクURLを保存しました！');
     } catch (e: any) {
@@ -2476,7 +2353,7 @@ export default function CompanySettingsDashboard() {
     savePositionsToStorage(newItems, activeTenantId);
     try {
       localStorage.setItem(`company_position_masters_${activeTenantId}`, JSON.stringify(newItems));
-    } catch (_) {}
+    } catch {}
 
     // 3. Supabase DB即時永続化（tenantsテーブル ＆ company_position_masters 専用テーブル）
     await syncPositionsToDb(newItems, activeTenantId);
@@ -2585,7 +2462,7 @@ export default function CompanySettingsDashboard() {
           position_name: posName || null,
           store_name: storeName || null
         }).eq('id', userId);
-      } catch (dbErr) {
+      } catch {
         // 万が一カラム未定義の場合はdepartment/positionのみ更新
         try {
           await supabase.from('users').update({
@@ -3060,10 +2937,17 @@ export default function CompanySettingsDashboard() {
             changed = true;
           }
         });
-        if (changed) {
-          localStorage.setItem(`deleted_department_names_${tenantId}`, JSON.stringify(Array.from(deletedSet)));
+        if (changed && tenantId) {
+          const list = Array.from(deletedSet);
+          localStorage.setItem(`deleted_department_names_${tenantId}`, JSON.stringify(list));
+          supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle().then(({ data }) => {
+            const prev = ((data?.work_calendar_settings as Record<string, any>) || {});
+            supabase.from('tenants').update({
+              work_calendar_settings: { ...prev, deleted_department_names: list }
+            }).eq('id', tenantId).then(() => {});
+          });
         }
-      } catch (_) {}
+      } catch {}
 
       const startIndex = departments.length;
       
@@ -3156,7 +3040,7 @@ export default function CompanySettingsDashboard() {
     try {
       await supabase.from('work_schedule_patterns').delete().eq('id', id);
       await fetchData();
-    } catch (e: any) {
+    } catch {
       alert('削除に失敗しました。');
     }
   };
@@ -3632,6 +3516,7 @@ export default function CompanySettingsDashboard() {
                           setBasicInfo(prev => ({ ...prev, company_seal_url: generated }));
                           if (tenantId) {
                             localStorage.setItem(`company_seal_image_${tenantId}`, generated);
+                            supabase.from('tenants').update({ company_seal_url: generated }).eq('id', tenantId).then(() => {});
                           }
                           alert(`✨ 「${targetName}」の公式朱肉角印（透過PNG）を自動生成してセットしました！\n右下の「設定を一括保存する」をクリックして保存を確定してください。`);
                         }

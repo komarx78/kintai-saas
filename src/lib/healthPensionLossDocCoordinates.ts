@@ -4,6 +4,7 @@
 // ══════════════════════════════════════════════════════════════════════════
 
 import { supabase } from './supabase';
+import { fetchTenantDocCoordinates, saveTenantDocCoordinates } from './tenantDocCoordinatesStore';
 
 export interface HealthPensionLossFieldConfig {
   id: string;
@@ -598,11 +599,11 @@ export function loadHealthPensionLossCoordinates(tenantId?: string): HealthPensi
 export function resetHealthPensionLossCoordinates(tenantId?: string): HealthPensionLossFieldConfig[] {
   try {
     localStorage.removeItem(getStorageKey(tenantId));
-  } catch (e) {}
+  } catch {}
   return DEFAULT_HEALTH_PENSION_LOSS_FIELDS;
 }
 
-// 座標をローカルストレージに保存
+// 座標をローカルストレージキャッシュに保存（実DB永続化は saveHealthPensionLossCoordinatesToDb() にて実行）
 export function saveHealthPensionLossCoordinates(fields: HealthPensionLossFieldConfig[], tenantId?: string) {
   try {
     localStorage.setItem(getStorageKey(tenantId), JSON.stringify(fields));
@@ -624,14 +625,7 @@ export async function fetchHealthPensionLossCoordinatesFromDb(tenantId?: string)
   try {
     let saved: any = null;
     if (tenantId) {
-      const { data: tenantData } = await supabase
-        .from('tenants')
-        .select('health_pension_loss_doc_coordinates')
-        .eq('id', tenantId)
-        .maybeSingle();
-      if (tenantData?.health_pension_loss_doc_coordinates && Array.isArray(tenantData.health_pension_loss_doc_coordinates)) {
-        saved = tenantData.health_pension_loss_doc_coordinates;
-      }
+      saved = await fetchTenantDocCoordinates(tenantId, 'health_pension_loss_doc_coordinates');
     }
     if (!saved) {
       const { data } = await supabase
@@ -659,15 +653,7 @@ export async function saveHealthPensionLossCoordinatesToDb(fields: HealthPension
     broadcastHealthPensionLossCoordinates(fields, tenantId);
 
     if (tenantId) {
-      const res = await supabase
-        .from('tenants')
-        .update({ health_pension_loss_doc_coordinates: fields })
-        .eq('id', tenantId);
-      if (res.error) {
-        console.warn('Could not update tenant health_pension_loss_doc_coordinates:', res.error);
-        return false;
-      }
-      return true;
+      return await saveTenantDocCoordinates(tenantId, 'health_pension_loss_doc_coordinates', fields);
     }
 
     const { data: current } = await supabase

@@ -54,11 +54,7 @@ export async function fetchRevisionContracts(tenantId: string): Promise<Revision
 
   // 2. データベースから最新データを取得・同期
   try {
-    const { data: tData, error: fetchErr } = await supabase
-      .from('tenants')
-      .select('revision_contracts_data')
-      .eq('id', tenantId)
-      .maybeSingle();
+    const { data: tData, error: fetchErr } = await supabase.from('tenants').select('revision_contracts_data').eq('id', tenantId).maybeSingle();
 
     if (!fetchErr && tData?.revision_contracts_data && Array.isArray(tData.revision_contracts_data)) {
       if (tData.revision_contracts_data.length > 0) {
@@ -96,10 +92,7 @@ export async function saveRevisionContracts(tenantId: string, docs: RevisionCont
 
   // 2. データベースへ永続化（全端末即時共有）
   try {
-    await supabase
-      .from('tenants')
-      .update({ revision_contracts_data: docs })
-      .eq('id', tenantId);
+    await supabase.from('tenants').update({ revision_contracts_data: docs }).eq('id', tenantId);
   } catch (err) {
     console.warn('DB save revision contracts notice:', err);
   }

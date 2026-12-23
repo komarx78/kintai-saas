@@ -202,7 +202,7 @@ export const FloatingSupportAssistant: React.FC<FloatingSupportAssistantProps> =
       setMessages([initialMessage]);
     };
     init();
-  }, [tenantId, userName, role, location.pathname]);
+  }, [tenantId, userName, role, location.pathname, pageCtx.name]);
 
   // メッセージスクロール
   useEffect(() => {
@@ -315,7 +315,7 @@ export const FloatingSupportAssistant: React.FC<FloatingSupportAssistantProps> =
       };
 
       setMessages([...updatedMessages, assistantMsg]);
-    } catch (err: any) {
+    } catch {
       setMessages([
         ...updatedMessages,
         {

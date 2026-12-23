@@ -213,11 +213,7 @@ export async function fetchLaborContractTemplate(tId: string): Promise<LaborCont
   if (!tId) return result;
 
   try {
-    const { data: tData } = await supabase
-      .from('tenants')
-      .select('labor_contract_template_data')
-      .eq('id', tId)
-      .maybeSingle();
+    const { data: tData } = await supabase.from('tenants').select('labor_contract_template_data').eq('id', tId).maybeSingle();
 
     if (tData?.labor_contract_template_data && typeof tData.labor_contract_template_data === 'object' && Object.keys(tData.labor_contract_template_data).length > 0) {
       result = { ...DEFAULT_LABOR_CONTRACT_TEMPLATE, ...tData.labor_contract_template_data };
@@ -244,10 +240,7 @@ export async function saveLaborContractTemplateToStorage(tId: string, tpl: Labor
   // データベースへ永続化（全社共有）
   if (tId) {
     try {
-      await supabase
-        .from('tenants')
-        .update({ labor_contract_template_data: tpl })
-        .eq('id', tId);
+      await supabase.from('tenants').update({ labor_contract_template_data: tpl }).eq('id', tId);
     } catch (err) {
       console.warn('DB save labor contract template notice:', err);
     }

@@ -31,7 +31,6 @@ for (const f of files) {
   const lines = content.split('\n');
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
     // match from('tableName')...select('...')
     const regex = /from\(\s*['"]([a-zA-Z0-9_-]+)['"]\s*\)[\s\S]*?\.select\(\s*['"`]([^'"`]+)['"`]/g;
     // or look across a small window
@@ -62,9 +61,9 @@ console.log(`=== AUDITING ${uniqueSelects.size} UNIQUE SELECT QUERIES AGAINST LI
 
 async function testSelects() {
   let errors = 0;
-  for (const [key, q] of uniqueSelects.entries()) {
+  for (const [, q] of uniqueSelects.entries()) {
     try {
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from(q.table)
         .select(q.selectArg)
         .limit(0);

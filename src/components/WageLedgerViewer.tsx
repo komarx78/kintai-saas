@@ -181,7 +181,7 @@ export const WageLedgerViewer: React.FC<WageLedgerViewerProps> = ({
               }
             }
           }
-        } catch (_) {}
+        } catch {}
       }
 
       // 🛡️ 法定帳票SSOT原則（憲法14条）:
@@ -406,7 +406,7 @@ export const WageLedgerViewer: React.FC<WageLedgerViewerProps> = ({
           });
         }
       }
-    } catch (_) {}
+    } catch {}
     return bonuses;
   }, [currentEmployee, tenantId, selectedYear]);
 

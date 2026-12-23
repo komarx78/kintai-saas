@@ -198,7 +198,7 @@ export async function seedShiftDemoData(tenantId: string): Promise<SeedResult> {
 
   for (const storeName of STORES) {
     const template = storeRequirementTemplates[storeName];
-    // 店舗別キャッシュへの保存
+    // 店舗別キャッシュへの保存（直後に supabase.from('advanced_shift_requirements') へ一括保存）
     localStorage.setItem(`shift_reqs_${tenantId}_${storeName}`, JSON.stringify(template));
 
     // DB用レコードの作成
@@ -260,7 +260,7 @@ export async function seedShiftDemoData(tenantId: string): Promise<SeedResult> {
         const { error: insErr } = await supabase.from('advanced_shift_requirements').insert(batch);
         if (insErr) {
           // store_name カラムが存在しない場合のフォールバック
-          const stripped = batch.map(({ store_name, ...rest }) => rest);
+          const stripped = batch.map(({ store_name: _sn, ...rest }) => rest);
           await supabase.from('advanced_shift_requirements').insert(stripped);
         }
       }

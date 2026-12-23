@@ -182,6 +182,7 @@ const ShiftAdminDashboard: React.FC = () => {
 
   useEffect(() => {
     fetchStats();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shiftPeriod, currentDate]);
 
   const fetchStats = async () => {

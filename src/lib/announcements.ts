@@ -72,11 +72,7 @@ export const fetchAnnouncements = async (tenantId?: string): Promise<Announcemen
   if (!tenantId) return result;
 
   try {
-    const { data: tData } = await supabase
-      .from('tenants')
-      .select('portal_announcements_data')
-      .eq('id', tenantId)
-      .maybeSingle();
+    const { data: tData } = await supabase.from('tenants').select('portal_announcements_data').eq('id', tenantId).maybeSingle();
 
     if (tData?.portal_announcements_data && Array.isArray(tData.portal_announcements_data) && tData.portal_announcements_data.length > 0) {
       result = tData.portal_announcements_data;
@@ -104,10 +100,7 @@ export const saveAnnouncementsToStorage = async (announcements: AnnouncementItem
   // データベースへ永続化（全社共有）
   if (tenantId) {
     try {
-      await supabase
-        .from('tenants')
-        .update({ portal_announcements_data: announcements })
-        .eq('id', tenantId);
+      await supabase.from('tenants').update({ portal_announcements_data: announcements }).eq('id', tenantId);
     } catch (err) {
       console.warn('DB save announcements notice:', err);
     }

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { supabase } from '../lib/supabase';
 import { 
   X, Printer, 
   CheckCircle2, Users, FileText, 
@@ -257,6 +258,24 @@ export const MonthlyRevisionReportModal: React.FC<MonthlyRevisionReportModalProp
         ...(updates.companyOwnerName !== undefined ? { representative_name: updates.companyOwnerName } : {})
       };
       localStorage.setItem(key, JSON.stringify(updated));
+      (async () => {
+        try {
+          const { data: tRow } = await supabase.from('tenants').select('shakai_hoken_settings').eq('id', tenantId).maybeSingle();
+          const prevShakai = ((tRow?.shakai_hoken_settings as Record<string, any>) || {});
+          const dbPatch: Record<string, any> = {};
+          if (updates.officeSymbol !== undefined) {
+            dbPatch.shakai_hoken_settings = { ...prevShakai, office_symbol: updates.officeSymbol };
+            dbPatch.shakai_hoken_office_number = updates.officeSymbol;
+          }
+          if (updates.companyAddress !== undefined) dbPatch.address = updates.companyAddress;
+          if (updates.companyOwnerName !== undefined) dbPatch.representative_name = updates.companyOwnerName;
+          if (Object.keys(dbPatch).length > 0) {
+            await supabase.from('tenants').update(dbPatch).eq('id', tenantId);
+          }
+        } catch {
+          // DB sync fallback
+        }
+      })();
     } catch (e) {
       console.warn('saveOfficeSettings error:', e);
     }

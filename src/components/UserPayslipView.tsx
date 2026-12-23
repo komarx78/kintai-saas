@@ -101,7 +101,7 @@ export const UserPayslipView: React.FC<UserPayslipViewProps> = ({ userId, userNa
             if (bp.corporate_number) setCorporateNumber(bp.corporate_number);
             if (bp.company_seal_url) setCompanySealUrl(bp.company_seal_url);
           }
-        } catch (e) {}
+        } catch {}
 
         // 👤 本人プロファイル（入退社労務・給与マスタ SSOT）の取得
         if (userId) {
@@ -134,7 +134,7 @@ export const UserPayslipView: React.FC<UserPayslipViewProps> = ({ userId, userNa
             try {
               const raw = localStorage.getItem(`payroll_profiles_${tenantId}`);
               if (raw) localPay = JSON.parse(raw);
-            } catch (e) {}
+            } catch {}
             const myLocalPay = localPay[userId] || {};
 
             setUserProfile({
@@ -197,7 +197,7 @@ export const UserPayslipView: React.FC<UserPayslipViewProps> = ({ userId, userNa
                 userLeaveBalance = Math.max(0, (curBal + carryBal) - totalUsed);
               }
             }
-          } catch (uErr) {}
+          } catch {}
         }
 
         // 2. LocalStorageから取得＆マージ（確定公開済み status === 'published' のみ）

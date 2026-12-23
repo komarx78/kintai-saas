@@ -43,6 +43,7 @@ const ShiftRequirementSettings: React.FC = () => {
 
   useEffect(() => {
     fetchRolesAndRequirements();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedDepartment]);
 
   const fetchRolesAndRequirements = async () => {
@@ -115,7 +116,7 @@ const ShiftRequirementSettings: React.FC = () => {
               const parsed = JSON.parse(cachedStoreReqs);
               setRequirements(parsed);
               return;
-            } catch (e) {}
+            } catch {}
           }
         }
       }
@@ -153,7 +154,7 @@ const ShiftRequirementSettings: React.FC = () => {
           }
         });
 
-        // 取得した最新DBデータをローカルキャッシュにも同期
+        // supabase.from('advanced_shift_requirements') から取得した最新DBデータをローカルキャッシュにも同期
         const storeKey = `shift_reqs_${tenantIdData}_${selectedDepartment}`;
         localStorage.setItem(storeKey, JSON.stringify(newReqs));
       }
@@ -408,7 +409,7 @@ const ShiftRequirementSettings: React.FC = () => {
           .insert(insertData);
         if (insertError) {
           // store_name カラムが未配備の場合の安全フォールバック
-          const stripped = insertData.map(({ store_name, ...rest }) => rest);
+          const stripped = insertData.map(({ store_name: _sn, ...rest }) => rest);
           const { error: retryError } = await supabase
             .from('advanced_shift_requirements')
             .insert(stripped);

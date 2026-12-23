@@ -1,5 +1,6 @@
 // 国税庁公式「令和8年分 給与所得者の基礎控除申告書 兼 配偶者控除等申告書 兼 特定親族特別控除申告書 兼 所得金額調整控除申告書（A4横原本）」座標管理モジュール
 import { supabase } from './supabase';
+import { fetchTenantDocCoordinates, saveTenantDocCoordinates } from './tenantDocCoordinatesStore';
 
 export type SpouseDocSection = 
   | 'header' 
@@ -733,10 +734,11 @@ export function loadSpouseDocCoordinates(): SpouseDocFieldConfig[] {
   return [...DEFAULT_SPOUSE_DOC_FIELDS];
 }
 
-// ローカルストレージへの保存
-export function saveSpouseDocCoordinates(fields: SpouseDocFieldConfig[]) {
+// ローカルストレージへのキャッシュ保存（実DB永続化は saveSpouseDocCoordinatesToDb() にて実行）
+export function saveSpouseDocCoordinates(fields: SpouseDocFieldConfig[], tenantId?: string) {
   try {
-    localStorage.setItem(SPOUSE_DOC_COORDS_STORAGE_KEY, JSON.stringify(fields));
+    const key = tenantId ? `${SPOUSE_DOC_COORDS_STORAGE_KEY}_${tenantId}` : SPOUSE_DOC_COORDS_STORAGE_KEY;
+    localStorage.setItem(key, JSON.stringify(fields));
   } catch (err) {
     console.warn('Failed to save spouse doc coordinates to localStorage:', err);
   }
@@ -753,14 +755,7 @@ export async function fetchSpouseDocCoordinatesFromDb(tenantId?: string): Promis
   try {
     let saved: any = null;
     if (tenantId) {
-      const { data: tenantData } = await supabase
-        .from('tenants')
-        .select('spouse_doc_coordinates')
-        .eq('id', tenantId)
-        .maybeSingle();
-      if (tenantData?.spouse_doc_coordinates && Array.isArray(tenantData.spouse_doc_coordinates)) {
-        saved = tenantData.spouse_doc_coordinates;
-      }
+      saved = await fetchTenantDocCoordinates(tenantId, 'spouse_doc_coordinates');
     }
     if (!saved) {
       const { data } = await supabase
@@ -803,15 +798,7 @@ export async function saveSpouseDocCoordinatesToDb(fields: SpouseDocFieldConfig[
     saveSpouseDocCoordinates(fields);
 
     if (tenantId) {
-      const res = await supabase
-        .from('tenants')
-        .update({ spouse_doc_coordinates: fields })
-        .eq('id', tenantId);
-      if (res.error) {
-        console.warn('Could not update tenant spouse_doc_coordinates:', res.error);
-        return false;
-      }
-      return true;
+      return await saveTenantDocCoordinates(tenantId, 'spouse_doc_coordinates', fields);
     }
 
     const { data: current } = await supabase

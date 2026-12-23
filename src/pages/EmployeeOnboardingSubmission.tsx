@@ -84,6 +84,7 @@ export default function EmployeeOnboardingSubmission() {
 
   useEffect(() => {
     fetchProfileAndSubmissions();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchProfileAndSubmissions = async () => {

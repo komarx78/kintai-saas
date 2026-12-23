@@ -223,6 +223,7 @@ const ShiftCalendarView: React.FC = () => {
 
   useEffect(() => {
     fetchSettingsAndData();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [baseDate, displayPeriod]);
 
   const fetchSettingsAndData = async () => {
@@ -553,7 +554,7 @@ const ShiftCalendarView: React.FC = () => {
               status: 'confirmed'
             }]);
             if (insertError) throw insertError;
-          } catch (colErr) {
+          } catch {
             // store_nameカラムが存在しない場合の安全なフォールバック
             const { error: retryError } = await supabase.from('advanced_shifts').insert([{
               tenant_id: tenantIdData,
@@ -580,7 +581,7 @@ const ShiftCalendarView: React.FC = () => {
               status: modalData.status || 'confirmed'
             }).eq('id', modalData.id).eq('tenant_id', tenantIdData);
             if (error) throw error;
-          } catch (colErr) {
+          } catch {
             const { error } = await supabase.from('advanced_shifts').update({
               target_date: modalData.target_date,
               start_time: modalData.start_time,
@@ -604,7 +605,7 @@ const ShiftCalendarView: React.FC = () => {
             status: 'confirmed'
           }]);
           if (error) throw error;
-        } catch (colErr) {
+        } catch {
           const { error } = await supabase.from('advanced_shifts').insert([{
             tenant_id: tenantIdData,
             user_id: modalData.user_id,

@@ -52,6 +52,7 @@ const PrivateRoute = ({ children, requiredRole }: { children: React.ReactNode, r
 
   useEffect(() => {
     checkAuth();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const checkAuth = async () => {

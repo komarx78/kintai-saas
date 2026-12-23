@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { fetchTenantDocCoordinates, saveTenantDocCoordinates } from './tenantDocCoordinatesStore';
 
 // ハローワーク公式「雇用保険被保険者資格喪失届（様式第4号・第7条関係・移行処理用）」
 // 原本マス目・OCR枠内印字の精密座標マスター定義
@@ -551,7 +552,7 @@ export function loadEmploymentLossCoordinates(tenantId?: string): EmploymentLoss
   }
 }
 
-// ローカルストレージへの保存
+// ローカルストレージへのキャッシュ保存（実DB永続化は saveEmploymentLossCoordinatesToDb() にて実行）
 export function saveEmploymentLossCoordinates(fields: EmploymentLossFieldConfig[], tenantId?: string): void {
   try {
     const cleaned = fields.filter(f => f.id !== 'docTypeNumber');
@@ -567,7 +568,7 @@ export function resetEmploymentLossCoordinates(tenantId?: string): EmploymentLos
   try {
     const key = tenantId ? `${STORAGE_KEY}_${tenantId}` : STORAGE_KEY;
     localStorage.removeItem(key);
-  } catch (err) {}
+  } catch {}
   return DEFAULT_EMPLOYMENT_LOSS_FIELDS.filter(f => f.id !== 'docTypeNumber');
 }
 
@@ -583,14 +584,7 @@ export async function fetchEmploymentLossCoordinatesFromDb(tenantId?: string): P
   try {
     let saved: any = null;
     if (tenantId) {
-      const { data: tenantData } = await supabase
-        .from('tenants')
-        .select('employment_loss_doc_coordinates')
-        .eq('id', tenantId)
-        .maybeSingle();
-      if (tenantData?.employment_loss_doc_coordinates && Array.isArray(tenantData.employment_loss_doc_coordinates)) {
-        saved = tenantData.employment_loss_doc_coordinates;
-      }
+      saved = await fetchTenantDocCoordinates(tenantId, 'employment_loss_doc_coordinates');
     }
     if (!saved) {
       const { data } = await supabase
@@ -635,15 +629,7 @@ export async function saveEmploymentLossCoordinatesToDb(fields: EmploymentLossFi
     saveEmploymentLossCoordinates(cleaned, tenantId);
 
     if (tenantId) {
-      const res = await supabase
-        .from('tenants')
-        .update({ employment_loss_doc_coordinates: cleaned })
-        .eq('id', tenantId);
-      if (res.error) {
-        console.warn('Could not update tenant employment_loss_doc_coordinates:', res.error);
-        return false;
-      }
-      return true;
+      return await saveTenantDocCoordinates(tenantId, 'employment_loss_doc_coordinates', cleaned);
     }
 
     const { data: current } = await supabase

@@ -125,7 +125,7 @@ export default function CustomDocDesignerModal({
 
       setFields(detected);
       setAiMessage(`🎉 AIが【${matchedPresetName}】を解析し、${detected.length}項目を自動配置しました！`);
-    } catch (e) {
+    } catch {
       alert('AI自動解析中にエラーが発生しました。');
     } finally {
       setIsAiDetecting(false);

@@ -53,6 +53,7 @@ const ShiftEmployeeRequest: React.FC = () => {
 
   useEffect(() => {
     fetchExistingRequests();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [viewDate]);
 
   const fetchExistingRequests = async () => {
@@ -80,7 +81,7 @@ const ShiftEmployeeRequest: React.FC = () => {
         if (uData) {
           setIsLineLinked(!!(uData.line_user_id || uData.is_line_linked));
         }
-      } catch (_) {}
+      } catch {}
         if (settings) {
           let locked = settings.is_submission_locked || false;
 

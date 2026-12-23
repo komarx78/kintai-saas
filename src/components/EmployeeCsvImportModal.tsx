@@ -200,7 +200,7 @@ export const EmployeeCsvImportModal: React.FC<EmployeeCsvImportModalProps> = ({
     }
 
     // 2. YYYY/M/D, YYYY-M-D, YYYY.M.D, YYYY年M月D日
-    const match = str.match(/^(\d{4})[\/\-\.年](\d{1,2})[\/\-\.月](\d{1,2})日?$/);
+    const match = str.match(/^(\d{4})[/\-.年](\d{1,2})[/\-.月](\d{1,2})日?$/);
     if (match) {
       const y = match[1];
       const m = match[2].padStart(2, '0');
@@ -217,7 +217,7 @@ export const EmployeeCsvImportModal: React.FC<EmployeeCsvImportModalProps> = ({
     }
 
     // 4. 和暦表記 (例: 令和8年4月1日, R8/4/1, 平成10年5月3日, H10.5.3, 昭和60年1月1日)
-    const warekiMatch = str.match(/^(令和|平成|昭和|R|H|S)(\d{1,2}|元)[\/\-\.年](\d{1,2})[\/\-\.月](\d{1,2})日?$/i);
+    const warekiMatch = str.match(/^(令和|平成|昭和|R|H|S)(\d{1,2}|元)[/\-.年](\d{1,2})[/\-.月](\d{1,2})日?$/i);
     if (warekiMatch) {
       const era = warekiMatch[1].toUpperCase();
       const eraYear = warekiMatch[2] === '元' ? 1 : parseInt(warekiMatch[2], 10);
@@ -270,7 +270,7 @@ export const EmployeeCsvImportModal: React.FC<EmployeeCsvImportModalProps> = ({
       try {
         const utf8Decoder = new TextDecoder('utf-8', { fatal: true });
         text = utf8Decoder.decode(buffer);
-      } catch (utfErr) {
+      } catch {
         // UTF-8でデコード失敗した場合はShift-JIS (Windows日本語) でデコード
         const sjisDecoder = new TextDecoder('shift-jis');
         text = sjisDecoder.decode(buffer);
@@ -558,7 +558,7 @@ export const EmployeeCsvImportModal: React.FC<EmployeeCsvImportModalProps> = ({
               store_name: item.storeName || undefined
             };
             localStorage.setItem(key, JSON.stringify(currentMap));
-          } catch (e) {}
+          } catch {}
         }
 
         // ③ employee_onboarding_profiles への登録（入退社労務管理台帳）

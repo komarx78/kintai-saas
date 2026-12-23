@@ -102,7 +102,17 @@ export const getCustomPresetsFromStorage = (tenantId?: string | null): CustomAtt
 export const saveCustomPresetsToStorage = (tenantId: string, presets: CustomAttendancePreset[]) => {
   try {
     localStorage.setItem(`attendance_custom_presets_${tenantId}`, JSON.stringify(presets));
-  } catch {}
+    if (tenantId) {
+      supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle().then(({ data }) => {
+        const prev = ((data?.work_calendar_settings as Record<string, any>) || {});
+        supabase.from('tenants').update({
+          work_calendar_settings: { ...prev, attendance_custom_presets: presets }
+        }).eq('id', tenantId).then(() => {});
+      });
+    }
+  } catch {
+    // ignore storage error
+  }
 };
 
 // ストレージからルールを取得
@@ -119,10 +129,18 @@ export const getAttendanceRoundingRules = (tenantId?: string | null): Attendance
   return DEFAULT_ROUNDING_RULES;
 };
 
-// ストレージへ保存
+// ストレージ＋実DBへ保存
 export const saveAttendanceRoundingRules = (tenantId: string, rules: AttendanceRoundingRules) => {
   try {
     localStorage.setItem(`attendance_rounding_rules_${tenantId}`, JSON.stringify(rules));
+    if (tenantId) {
+      supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle().then(({ data }) => {
+        const prev = ((data?.work_calendar_settings as Record<string, any>) || {});
+        supabase.from('tenants').update({
+          work_calendar_settings: { ...prev, attendance_rounding_rules: rules }
+        }).eq('id', tenantId).then(() => {});
+      });
+    }
   } catch (e) {
     console.warn('Failed to save attendance_rounding_rules:', e);
   }
@@ -134,17 +152,16 @@ export const saveAttendanceRoundingRules = (tenantId: string, rules: AttendanceR
 export const fetchAttendanceRoundingRulesFromDb = async (tenantId?: string | null): Promise<AttendanceRoundingRules> => {
   if (!tenantId) return DEFAULT_ROUNDING_RULES;
   try {
-    const { data, error } = await supabase
-      .from('tenants')
-      .select('work_calendar_settings')
-      .eq('id', tenantId)
-      .maybeSingle();
+    const { data, error } = await supabase.from('tenants').select('work_calendar_settings').eq('id', tenantId).maybeSingle();
 
     if (!error && data?.work_calendar_settings) {
       const cal = data.work_calendar_settings;
+      if (Array.isArray(cal.attendance_custom_presets)) {
+        localStorage.setItem(`attendance_custom_presets_${tenantId}`, JSON.stringify(cal.attendance_custom_presets));
+      }
       if (cal.attendance_rounding_rules) {
         const rules = { ...DEFAULT_ROUNDING_RULES, ...cal.attendance_rounding_rules };
-        saveAttendanceRoundingRules(tenantId, rules);
+        localStorage.setItem(`attendance_rounding_rules_${tenantId}`, JSON.stringify(rules));
         return rules;
       }
     }

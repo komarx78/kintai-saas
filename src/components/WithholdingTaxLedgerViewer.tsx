@@ -147,7 +147,7 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
           const { data: profile } = await supabase
-            .from('profiles')
+            .from('users')
             .select('tenant_id')
             .eq('id', user.id)
             .maybeSingle();
@@ -193,7 +193,7 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
         try {
           const rawYe = localStorage.getItem(`yearend_adj_${resolvedTenantId}_${selectedYear}`);
           if (rawYe) localYe = JSON.parse(rawYe);
-        } catch (_) {}
+        } catch {}
         setYearEndMap({ ...localYe, ...(dbYe || {}) });
       } catch (err) {
         console.warn('WithholdingTaxLedger fetch error:', err);
@@ -303,7 +303,7 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
               }
             }
           }
-        } catch (_) {}
+        } catch {}
       }
 
       // 🛡️ 憲法14条: 確定レコードが存在しない月（未確定月・未来月）は厳格に完全空欄（実績なし）
@@ -409,7 +409,7 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
           }
         }
       });
-    } catch (_) {}
+    } catch {}
 
     // 最大3行のテーブル枠（賞与は通常年1〜3回）
     return [0, 1, 2].map(idx => {
@@ -524,14 +524,11 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
           [String(selectedYear)]: yearEndMap
         }
       };
-      const { error } = await supabase
-        .from('tenants')
-        .update({ payroll_common_settings: updatedCommon })
-        .eq('id', resolvedTenantId);
+      const { error } = await supabase.from('tenants').update({ payroll_common_settings: updatedCommon }).eq('id', resolvedTenantId);
       if (error) throw error;
       try {
         localStorage.setItem(`yearend_adj_${resolvedTenantId}_${selectedYear}`, JSON.stringify(yearEndMap));
-      } catch (_) {}
+      } catch {}
       alert(`💾 ${currentEmployee.name} 様の令和${reiwaYear}年分 年末調整控除額（保険料・iDeCo・住宅ローン等）を保存しました！`);
     } catch (e: any) {
       alert('年末調整データの保存に失敗しました: ' + (e?.message || ''));

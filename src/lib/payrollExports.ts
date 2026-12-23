@@ -42,7 +42,7 @@ export function toZenginKana(input: string, maxLen: number): string {
   for (const ch of normalized) {
     if (KANA_MAP[ch]) {
       out += KANA_MAP[ch];
-    } else if (/^[A-Z0-9\-\.\(\)\/ ]$/.test(ch) || /^[\uFF61-\uFF9F]$/.test(ch)) {
+    } else if (/^[A-Z0-9\-./() ]$/.test(ch) || /^[\uFF61-\uFF9F]$/.test(ch)) {
       out += ch;
     } else {
       out += ' ';

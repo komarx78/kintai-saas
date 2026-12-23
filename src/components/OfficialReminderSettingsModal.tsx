@@ -39,6 +39,7 @@ export const OfficialReminderSettingsModal: React.FC<OfficialReminderSettingsMod
     if (tenantId) {
       loadSettings();
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tenantId]);
 
   const loadSettings = async () => {

@@ -583,7 +583,7 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
           list = list.filter(item => !(item.user_id === backupFullRow.user_id && item.year_month === backupFullRow.year_month));
           list.push(backupFullRow);
           localStorage.setItem(localKey, JSON.stringify(list));
-        } catch (e) {}
+        } catch {}
       }
 
       setIsBulkModalOpen(false);

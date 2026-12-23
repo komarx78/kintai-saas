@@ -342,13 +342,13 @@ export async function saveMaternityLeaveRecord(record: MaternityLeaveRecord): Pr
         const { child_my_number: _omitMyNumber, ...safeLocalData } = dataToSave;
         localStorage.setItem(`maternity_leave_record_${record.user_id}`, JSON.stringify({ ...safeLocalData, child_my_number: '' }));
       }
-    } catch (_) {}
+    } catch {}
 
     // childcare_extended などのDB未配備カラムを安全にチェックリスト/備考へ退避し、実在カラムのみ抽出
     const { 
       childcare_extended, 
-      attachment_mynumber_url, 
-      attachment_mynumber_filename, 
+      attachment_mynumber_url: _attachment_mynumber_url, 
+      attachment_mynumber_filename: _attachment_mynumber_filename, 
       ...cleanData 
     } = dataToSave as any;
 
@@ -359,9 +359,7 @@ export async function saveMaternityLeaveRecord(record: MaternityLeaveRecord): Pr
       };
     }
 
-    const { error } = await supabase
-      .from('employee_maternity_leaves')
-      .upsert(cleanData, { onConflict: 'tenant_id,user_id' });
+    const { error } = await supabase.from('employee_maternity_leaves').upsert(cleanData, { onConflict: 'tenant_id,user_id' });
 
     if (error) {
       console.error('saveMaternityLeaveRecord error:', error);

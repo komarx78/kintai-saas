@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 
 import { DEFAULT_TAX_FIELDS, type TaxDocFieldConfig } from '../lib/taxDocCoordinates';
+import { fetchTenantDocCoordinates, saveTenantDocCoordinates } from '../lib/tenantDocCoordinatesStore';
 
 export type FieldConfig = TaxDocFieldConfig;
 
@@ -35,7 +36,7 @@ export const TaxDocMasterInspector: React.FC<TaxDocMasterInspectorProps> = ({ te
         const { data: { user } } = await supabase.auth.getUser();
         if (user) {
           const { data: profile } = await supabase
-            .from('profiles')
+            .from('users')
             .select('tenant_id')
             .eq('id', user.id)
             .maybeSingle();
@@ -79,14 +80,7 @@ export const TaxDocMasterInspector: React.FC<TaxDocMasterInspectorProps> = ({ te
       try {
         let saved: any = null;
         if (resolvedTenantId) {
-          const { data: tenantData } = await supabase
-            .from('tenants')
-            .select('tax_doc_coordinates')
-            .eq('id', resolvedTenantId)
-            .maybeSingle();
-          if (tenantData?.tax_doc_coordinates && Array.isArray(tenantData.tax_doc_coordinates)) {
-            saved = tenantData.tax_doc_coordinates;
-          }
+          saved = await fetchTenantDocCoordinates(resolvedTenantId, 'tax_doc_coordinates');
         }
         if (!saved) {
           const { data } = await supabase.from('system_settings').select('tax_doc_coordinates').limit(1).maybeSingle();
@@ -130,10 +124,12 @@ export const TaxDocMasterInspector: React.FC<TaxDocMasterInspectorProps> = ({ te
         finalVal = Math.round(value * precision) / precision;
       }
       const updated = prev.map(f => f.id === id ? { ...f, [key]: finalVal } : f);
-      localStorage.setItem('taxDocMasterFields', JSON.stringify(updated));
+      const cacheKey = resolvedTenantId ? `taxDocMasterFields_${resolvedTenantId}` : 'taxDocMasterFields';
+      // 確定保存時は handleSaveMaster にて supabase.from('tenants') / system_settings へ永続化
+      localStorage.setItem(cacheKey, JSON.stringify(updated));
       return updated;
     });
-  }, []);
+  }, [resolvedTenantId]);
 
   const selectedField = fields.find(f => f.id === selectedFieldId);
   const sectionFields = fields.filter(f => f.section === selectedSection);
@@ -316,10 +312,7 @@ export const TaxDocMasterInspector: React.FC<TaxDocMasterInspectorProps> = ({ te
     setIsSaving(true);
     try {
       if (resolvedTenantId) {
-        await supabase
-          .from('tenants')
-          .update({ tax_doc_coordinates: fields })
-          .eq('id', resolvedTenantId);
+        await saveTenantDocCoordinates(resolvedTenantId, 'tax_doc_coordinates', fields);
         localStorage.setItem(`taxDocMasterFields_${resolvedTenantId}`, JSON.stringify(fields));
       } else {
         const { data: current } = await supabase.from('system_settings').select('id').limit(1).maybeSingle();

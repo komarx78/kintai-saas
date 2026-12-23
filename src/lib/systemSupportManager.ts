@@ -471,10 +471,7 @@ export const DEFAULT_SYSTEM_RELEASES: SystemReleaseNote[] = [
 
 export async function fetchSystemFaqs(): Promise<SystemFaqItem[]> {
   try {
-    const { data, error } = await supabase
-      .from('system_faqs')
-      .select('*')
-      .order('updated_at', { ascending: false });
+    const { data, error } = await supabase.from('system_faqs').select('*').order('updated_at', { ascending: false });
 
     // Supabaseにデータが存在する場合、公式デフォルト項目の文言を最新のSSOT定義で確実に最新化
     if (!error && data && data.length > 0) {
@@ -513,10 +510,10 @@ export async function fetchSystemFaqs(): Promise<SystemFaqItem[]> {
           });
           return merged;
         }
-      } catch (e) { /* fallback */ }
+      } catch { /* fallback */ }
     }
     return DEFAULT_SYSTEM_FAQS;
-  } catch (err) {
+  } catch {
     return DEFAULT_SYSTEM_FAQS;
   }
 }
@@ -573,24 +570,21 @@ export async function deleteSystemFaq(id: string): Promise<boolean> {
 
 export async function fetchSystemSuggestions(): Promise<SystemImprovementSuggestion[]> {
   try {
-    const { data, error } = await supabase
-      .from('system_improvement_suggestions')
-      .select('*')
-      .order('created_at', { ascending: false });
+    const { data, error } = await supabase.from('system_improvement_suggestions').select('*').order('created_at', { ascending: false });
 
     if (error || !data || data.length === 0) {
       const local = localStorage.getItem('kap_system_suggestions_v2');
       if (local) {
-        try { return JSON.parse(local); } catch (e) { /* fallback */ }
+        try { return JSON.parse(local); } catch { /* fallback */ }
       }
       return [];
     }
     localStorage.setItem('kap_system_suggestions_v2', JSON.stringify(data));
     return data;
-  } catch (err) {
+  } catch {
     const local = localStorage.getItem('kap_system_suggestions_v2');
     if (local) {
-      try { return JSON.parse(local); } catch (e) { /* fallback */ }
+      try { return JSON.parse(local); } catch { /* fallback */ }
     }
     return [];
   }
@@ -616,11 +610,7 @@ export async function submitSystemSuggestion(data: {
   let finalItem = newItem;
 
   try {
-    const { data: inserted, error } = await supabase
-      .from('system_improvement_suggestions')
-      .insert(newItem)
-      .select()
-      .single();
+    const { data: inserted, error } = await supabase.from('system_improvement_suggestions').insert(newItem).select().single();
 
     if (!error && inserted) {
       finalItem = inserted;
@@ -653,10 +643,7 @@ export async function updateSystemSuggestionStatus(
 ): Promise<boolean> {
   const now = new Date().toISOString();
   try {
-    await supabase
-      .from('system_improvement_suggestions')
-      .update({ status, admin_reply, updated_at: now })
-      .eq('id', id);
+    await supabase.from('system_improvement_suggestions').update({ status, admin_reply, updated_at: now }).eq('id', id);
   } catch (e) {
     console.warn(e);
   }
@@ -690,24 +677,21 @@ export async function deleteSystemSuggestion(id: string): Promise<boolean> {
 
 export async function fetchSystemReleaseNotes(): Promise<SystemReleaseNote[]> {
   try {
-    const { data, error } = await supabase
-      .from('system_release_notes')
-      .select('*')
-      .order('released_at', { ascending: false });
+    const { data, error } = await supabase.from('system_release_notes').select('*').order('released_at', { ascending: false });
 
     if (error || !data || data.length === 0) {
       const local = localStorage.getItem('kap_system_releases_v2');
       if (local) {
-        try { return JSON.parse(local); } catch (e) { /* fallback */ }
+        try { return JSON.parse(local); } catch { /* fallback */ }
       }
       return DEFAULT_SYSTEM_RELEASES;
     }
     localStorage.setItem('kap_system_releases_v2', JSON.stringify(data));
     return data;
-  } catch (e) {
+  } catch {
     const local = localStorage.getItem('kap_system_releases_v2');
     if (local) {
-      try { return JSON.parse(local); } catch (e) { /* fallback */ }
+      try { return JSON.parse(local); } catch { /* fallback */ }
     }
     return DEFAULT_SYSTEM_RELEASES;
   }
@@ -718,9 +702,7 @@ export async function saveSystemReleaseNote(note: Omit<SystemReleaseNote, 'id'> 
   const fullNote: SystemReleaseNote = { ...note, id };
 
   try {
-    await supabase
-      .from('system_release_notes')
-      .upsert(fullNote);
+    await supabase.from('system_release_notes').upsert(fullNote);
   } catch (e) {
     console.warn(e);
   }

@@ -105,7 +105,7 @@ export const OfficialPayslipDoc: React.FC<OfficialPayslipDocProps> = ({ payslip,
         const parsed = JSON.parse(basicRaw);
         if (parsed.name) resolvedCompanyName = parsed.name;
       }
-    } catch (e) {}
+    } catch {}
   }
   const companyName = resolvedCompanyName || '';
 
