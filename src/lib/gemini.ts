@@ -1,9 +1,78 @@
-// Google Gemini API クライアント
+// Google Gemini API クライアント（最新版自動追従 ＆ タイムアウト安全制御）
 import { supabase } from './supabase';
 
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
+}
+
+/**
+ * 🚀 Google公式の「最新版自動追従エイリアス（gemini-flash-latest）」を最優先とし、
+ * 万が一モデル改廃・クォータ制限が発生しても自動フォールバックで止まらないモデル順
+ */
+export const GEMINI_AUTO_LATEST_MODELS = [
+  'gemini-flash-latest',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+  'gemini-pro-latest'
+] as const;
+
+let cachedWorkingModel: string | null = null;
+
+/**
+ * ⏱️ タイムアウト付き Gemini generateContent 共通呼び出しエンジン
+ * 永遠の「検索中...」フリーズを物理遮断し、有効な最新モデルへ自動フォールバックする
+ */
+export async function callGeminiGenerateContent(
+  apiKey: string,
+  payload: Record<string, any>,
+  timeoutMs: number = 12000
+): Promise<{ ok: boolean; text: string | null; model?: string; error?: string }> {
+  const orderedModels = cachedWorkingModel
+    ? [cachedWorkingModel, ...GEMINI_AUTO_LATEST_MODELS.filter(m => m !== cachedWorkingModel)]
+    : [...GEMINI_AUTO_LATEST_MODELS];
+
+  let lastError = 'モデル接続エラー';
+
+  for (const model of orderedModels) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      });
+      clearTimeout(timer);
+
+      if (res.ok) {
+        const data = await res.json();
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text || null;
+        if (text) {
+          cachedWorkingModel = model;
+          return { ok: true, text, model };
+        }
+      } else {
+        const errJson = await res.json().catch(() => ({}));
+        const msg = errJson.error?.message || res.statusText || `HTTP ${res.status}`;
+        console.warn(`Gemini model ${model} returned ${res.status}:`, msg);
+        lastError = msg;
+        // APIキー無効の場合は他モデルを試しても無駄なので即終了
+        if (msg.includes('API_KEY_INVALID') || msg.includes('API key not valid')) {
+          return { ok: false, text: null, error: msg };
+        }
+      }
+    } catch (e: any) {
+      clearTimeout(timer);
+      lastError = e?.name === 'AbortError' ? 'タイムアウト（応答遅延）' : (e?.message || '通信エラー');
+      console.warn(`Gemini model ${model} failed:`, lastError);
+    }
+  }
+
+  return { ok: false, text: null, error: lastError };
 }
 
 /**
@@ -118,50 +187,26 @@ ${companyRules || '（就業規則が登録されていません。労働基準�
   });
 
   try {
-    const models = ['gemini-3.6-flash', 'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-pro-latest'];
-    let lastError: any = null;
-    let answer: string | null = null;
-
-    for (const model of models) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: contents,
-            generationConfig: {
-              temperature: 0.3,
-              maxOutputTokens: 2048,
-            }
-          })
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          answer = data.candidates?.[0]?.content?.parts?.[0]?.text || null;
-          if (answer) break;
-        } else {
-          const errJson = await res.json().catch(() => ({}));
-          console.warn(`Model ${model} returned status ${res.status}:`, errJson);
-          lastError = errJson.error?.message || res.statusText;
-        }
-      } catch (e: any) {
-        lastError = e.message;
+    const result = await callGeminiGenerateContent(apiKey, {
+      contents: contents,
+      generationConfig: {
+        temperature: 0.3,
+        maxOutputTokens: 2048,
       }
-    }
+    }, 15000);
 
-    if (!answer) {
-      if (lastError && (lastError.includes('API_KEY_INVALID') || lastError.includes('API key not valid'))) {
+    if (!result.ok || !result.text) {
+      const lastError = result.error || '';
+      if (lastError.includes('API_KEY_INVALID') || lastError.includes('API key not valid')) {
         return '【エラー】登録されているGemini APIキーが無効です。管理者様にて正しいAPIキーを再登録してください。';
       }
-      if (lastError && lastError.includes('Quota')) {
-        return '【エラー】Gemini APIの利用制限（クォータ）に達しました。しばらく時間をおいてから再度お試しください。';
+      if (lastError.includes('Quota') || lastError.includes('429')) {
+        return '【エラー】AIの利用制限（クォータ）に達しました。少し時間をおいてから再度お試しください。';
       }
       return `申し訳ありません。AIの応答を取得できませんでした。\n（詳細: ${lastError || 'モデル接続エラー'}）`;
     }
 
-    return answer;
+    return result.text;
   } catch (error: any) {
     console.error('AI Error:', error);
     return `申し訳ありません。AIの応答中にエラーが発生しました。\n（詳細: ${error.message}）`;
@@ -221,41 +266,15 @@ ${faqKnowledge}
 `;
 
   try {
-    const models = ['gemini-3.6-flash', 'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-pro-latest'];
-    let answer: string | null = null;
-    let lastError: string | null = null;
+    const result = await callGeminiGenerateContent(apiKey, {
+      contents: [{ role: 'user', parts: [{ text: `${systemInstruction}\n\nユーザーの質問: ${query}` }] }],
+      generationConfig: { temperature: 0.2, maxOutputTokens: 1024 }
+    }, 12000);
 
-    for (const model of models) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-        const body = {
-          contents: [{ role: 'user', parts: [{ text: `${systemInstruction}\n\nユーザーの質問: ${query}` }] }],
-          generationConfig: { temperature: 0.2, maxOutputTokens: 1024 }
-        };
-
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body)
-        });
-
-        if (res.ok) {
-          const data = await res.json();
-          answer = data.candidates?.[0]?.content?.parts?.[0]?.text || null;
-          if (answer) break;
-        } else {
-          const errJson = await res.json().catch(() => ({}));
-          lastError = errJson.error?.message || res.statusText;
-        }
-      } catch (e: any) {
-        lastError = e.message;
-      }
+    if (!result.ok || !result.text) {
+      return `申し訳ありません。AI応答を取得できませんでした。（詳細: ${result.error || '接続エラー'}）下記のFAQ一覧もあわせてご参照ください。`;
     }
-
-    if (!answer) {
-      return `申し訳ありません。AI応答を取得できませんでした。（詳細: ${lastError || '接続エラー'}）下記のFAQ一覧もあわせてご参照ください。`;
-    }
-    return answer;
+    return result.text;
   } catch (error: any) {
     return `申し訳ありません。エラーが発生しました。（詳細: ${error.message}）`;
   }

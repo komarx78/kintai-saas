@@ -269,7 +269,16 @@ export const FloatingSupportAssistant: React.FC<FloatingSupportAssistantProps> =
         const pageContextInfo = `【現在ユーザーが開いている画面】\n画面名: ${pageCtx.name}\n画面の役割: ${pageCtx.description}\nURLパス: ${location.pathname}`;
         
         const aiAnswer = await askSystemOperationAI(textToSend, knowledgeText, effectiveTenantId || tenantId || undefined, pageContextInfo);
-        replyContent = aiAnswer;
+        const isAiFallbackNeeded = !aiAnswer || aiAnswer.startsWith('申し訳ありません。') || aiAnswer.startsWith('【お知らせ】');
+
+        if (isAiFallbackNeeded && (matchedKnowledge || matchedFaq)) {
+          // APIエラー・タイムアウト時は公式知識ベースから即答フォールバック
+          replyContent = matchedKnowledge
+            ? `${matchedKnowledge.answer}\n\n💡 ご案内画面への移動は下記のボタンから直接行えます。`
+            : `【回答】\n${matchedFaq!.answer}`;
+        } else {
+          replyContent = aiAnswer;
+        }
 
         if (isCompanySettings && isAdmin) {
           suggestedAction = { label: '🏢 会社・全社労務マスタ設定へ', path: '/settings/company' };

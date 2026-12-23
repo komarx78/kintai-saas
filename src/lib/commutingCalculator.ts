@@ -262,10 +262,12 @@ ${via ? `【経由地】: ${via}` : ''}
 ]
 ※ 必ずJSON配列のみを出力してください。`;
 
-      const candidateModels = ['gemini-3.5-flash', 'gemini-3.5-flash-latest', 'gemini-3.5-pro'];
+      const candidateModels = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
       let res: Response | null = null;
 
       for (const model of candidateModels) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
           const attempt = await fetch(url, {
@@ -274,13 +276,16 @@ ${via ? `【経由地】: ${via}` : ''}
             body: JSON.stringify({
               contents: [{ role: 'user', parts: [{ text: prompt }] }],
               generationConfig: { temperature: 0.0, response_mime_type: 'application/json' }
-            })
+            }),
+            signal: controller.signal
           });
+          clearTimeout(timer);
           if (attempt.ok) {
             res = attempt;
             break;
           }
         } catch (e) {
+          clearTimeout(timer);
           console.warn(`Model ${model} call failed:`, e);
         }
       }

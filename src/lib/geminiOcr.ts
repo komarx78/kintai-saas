@@ -63,8 +63,8 @@ function parseBase64Data(dataUrl: string): { mimeType: string; base64: string } 
 async function callGeminiVision(apiKey: string, base64Image: string, promptText: string): Promise<string> {
   const { mimeType, base64 } = parseBase64Data(base64Image);
 
-  // 最新の Gemini 3.5 Flash を使用
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${apiKey}`;
+  // Google公式の最新版自動追従エイリアス（gemini-flash-latest）を使用
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${apiKey}`;
 
   const requestBody = {
     contents: [
