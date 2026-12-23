@@ -46,6 +46,7 @@ import {
   sendStaffPayslipLineMessages
 } from '../lib/lineMessaging';
 import { LineLinkModal } from './LineLinkModal';
+import { PayrollAdvancedToolsPanel } from './PayrollAdvancedToolsPanel';
 import { calculateUsedPaidLeaveDaysInPeriod } from '../lib/paidLeaveCalculation';
 
 interface PayslipManagementProps {
@@ -889,6 +890,14 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         setRow?.deduction_settings ||
         tData?.payroll_common_settings?.deduction_settings ||
         undefined;
+      const resolvedCustomItems =
+        setRow?.custom_payroll_items ||
+        tData?.payroll_common_settings?.custom_payroll_items ||
+        [];
+      const resolvedZenginSettings =
+        setRow?.zengin_settings ||
+        tData?.payroll_common_settings?.zengin_settings ||
+        undefined;
 
       if (setRow) {
         setPayrollSettings({
@@ -901,7 +910,9 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           nursing_insurance_rate: setRow.nursing_insurance_rate ?? 0.008,
           pension_insurance_rate: setRow.pension_insurance_rate ?? 0.0915,
           rounding_method: setRow.rounding_method || 'floor',
-          deduction_settings: resolvedDeductionSettings
+          deduction_settings: resolvedDeductionSettings,
+          custom_payroll_items: resolvedCustomItems,
+          zengin_settings: resolvedZenginSettings
         });
       } else {
         setPayrollSettings(prev => ({
@@ -911,7 +922,9 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           payment_day: parsedFromContract.payment_day || '25',
           prefecture_code: activePrefCode,
           health_insurance_rate: Number((prefRateData.healthRate / 2).toFixed(5)),
-          deduction_settings: resolvedDeductionSettings
+          deduction_settings: resolvedDeductionSettings,
+          custom_payroll_items: resolvedCustomItems,
+          zengin_settings: resolvedZenginSettings
         }));
       }
 
@@ -1343,6 +1356,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         pension_insurance_rate: setRow?.pension_insurance_rate ?? 0.0915,
         rounding_method: setRow?.rounding_method || 'floor',
         deduction_settings: resolvedDeductionSettings,
+        custom_payroll_items: resolvedCustomItems,
+        zengin_settings: resolvedZenginSettings,
         target_month: currentMonth.getMonth() + 1,
         target_year: currentMonth.getFullYear(),
         year_month: currentYearMonth
@@ -4302,6 +4317,21 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
             </button>
           </div>
         </div>
+
+        {/* 🚀 前月比較・異常値チェック・全銀FB・会計仕訳CSV・一括微調整 統合パネル */}
+        {!isLoading && payslips.length > 0 && (
+          <div className="px-4 pt-4">
+            <PayrollAdvancedToolsPanel
+              tenantId={tenantId}
+              currentYearMonth={currentYearMonth}
+              payslips={payslips}
+              profilesMap={payrollProfiles}
+              customItems={payrollSettings.custom_payroll_items || []}
+              zenginSettings={payrollSettings.zengin_settings}
+              onSavedRefresh={fetchData}
+            />
+          </div>
+        )}
 
         {isLoading ? (
           <div className="py-20 flex flex-col items-center justify-center text-slate-400">

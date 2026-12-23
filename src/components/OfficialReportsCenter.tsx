@@ -21,6 +21,7 @@ import { OfficialLaborInsuranceReportDoc } from './OfficialLaborInsuranceReportD
 import { OfficialLeaveProcedureDoc } from './OfficialLeaveProcedureDoc';
 import { OfficialReminderSettingsModal } from './OfficialReminderSettingsModal';
 import { MonthlyRevisionReportModal } from './MonthlyRevisionReportModal';
+import { PayrollStatutoryExtraModal, type ExtraStatutoryDocType } from './PayrollStatutoryExtraModal';
 import { detectMonthlyRevisionCandidates } from '../lib/monthlyRevisionEngine';
 import { Bell } from 'lucide-react';
 import { calculateNetEmploymentIncome, calculateBonusDeductions } from '../lib/payrollEngine';
@@ -101,6 +102,8 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
   const [bonusReportModalOpen, setBonusReportModalOpen] = useState(false);
   // 📋 被保険者報酬月額変更届（月変・随時改定）モーダル用State
   const [monthlyRevisionModalOpen, setMonthlyRevisionModalOpen] = useState(false);
+  // 📊 月次支給控除一覧表・源泉納付書集計・算定基礎届モーダル用State
+  const [extraStatutoryDoc, setExtraStatutoryDoc] = useState<ExtraStatutoryDocType | null>(null);
   // 🔔 公的届出・社保改定通知マスタモーダル用State
   const [reminderModalOpen, setReminderModalOpen] = useState(false);
   const [officeSymbol, setOfficeSymbol] = useState<string>('');
@@ -995,6 +998,78 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
                 </div>
               </div>
               <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-violet-600 transition" />
+            </button>
+
+            {/* 源泉所得税 納付書集計表（毎月10日 / 納期特例） */}
+            <button
+              onClick={() => setExtraStatutoryDoc('withholding_tax_payment')}
+              className="bg-white hover:bg-violet-50/50 p-4 rounded-2xl border border-violet-200 shadow-2xs hover:shadow-xs transition flex items-center justify-between text-left group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-xl bg-violet-100 group-hover:bg-violet-600 text-violet-600 group-hover:text-white flex items-center justify-center transition">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-black text-slate-800 group-hover:text-violet-700 transition flex items-center gap-1.5">
+                    源泉所得税 納付書集計表
+                    <span className="text-[9px] bg-violet-100 text-violet-800 px-1.5 py-0.2 rounded font-bold border border-violet-200 whitespace-nowrap">
+                      毎月・納期特例
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    毎月10日納付および納期特例（1〜6月・7〜12月）の人員・支給額・税額を自動集計
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-violet-600 transition" />
+            </button>
+
+            {/* 月次 支給控除一覧表（通常給与・社長決裁用） */}
+            <button
+              onClick={() => setExtraStatutoryDoc('monthly_summary')}
+              className="bg-white hover:bg-emerald-50/50 p-4 rounded-2xl border border-emerald-200 shadow-2xs hover:shadow-xs transition flex items-center justify-between text-left group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-xl bg-emerald-100 group-hover:bg-emerald-600 text-emerald-600 group-hover:text-white flex items-center justify-center transition">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-black text-slate-800 group-hover:text-emerald-700 transition flex items-center gap-1.5">
+                    月次 支給控除一覧表（{selectedMonth}月度）
+                    <span className="text-[9px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded font-bold border border-emerald-200 whitespace-nowrap">
+                      A4印刷・CSV
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    全社員の基本給・諸手当・社保・税金・差引手取りの社長決裁用一覧表
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-emerald-600 transition" />
+            </button>
+
+            {/* 算定基礎届（4〜6月 3ヶ月平均自動集計） */}
+            <button
+              onClick={() => setExtraStatutoryDoc('santei_kiso')}
+              className="bg-white hover:bg-indigo-50/50 p-4 rounded-2xl border border-indigo-200 shadow-2xs hover:shadow-xs transition flex items-center justify-between text-left group cursor-pointer"
+            >
+              <div className="flex items-center gap-3">
+                <div className="w-8 h-8 rounded-xl bg-indigo-100 group-hover:bg-indigo-600 text-indigo-600 group-hover:text-white flex items-center justify-center transition">
+                  <FileText className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-black text-slate-800 group-hover:text-indigo-700 transition flex items-center gap-1.5">
+                    算定基礎届（定時決定 4〜6月）
+                    <span className="text-[9px] bg-indigo-100 text-indigo-800 px-1.5 py-0.2 rounded font-bold border border-indigo-200 whitespace-nowrap">
+                      17日自動判定
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    4・5・6月の確定給与から3ヶ月平均と新標準報酬月額を自動算出（7月提出用）
+                  </div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-slate-300 group-hover:text-indigo-600 transition" />
             </button>
           </div>
         </div>
@@ -2279,6 +2354,21 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
           payrollProfiles={payrollProfiles}
           payslips={dbPayslips}
           initialYearMonth={`${selectedYear}-${String(selectedMonth).padStart(2, '0')}`}
+        />
+      )}
+
+      {/* 📊 月次支給控除一覧表・源泉納付書集計・算定基礎届モーダル */}
+      {extraStatutoryDoc && (
+        <PayrollStatutoryExtraModal
+          docType={extraStatutoryDoc}
+          year={selectedYear}
+          month={selectedMonth}
+          companyName={companyInfo.name || '自社'}
+          users={employees}
+          allPayslips={dbPayslips}
+          allBonuses={[]}
+          profilesMap={payrollProfiles}
+          onClose={() => setExtraStatutoryDoc(null)}
         />
       )}
 

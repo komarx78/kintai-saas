@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AppSwitcher from '../components/AppSwitcher';
 import { DEFAULT_EMPLOYMENT_RULES } from '../lib/defaultRules';
-import { DEFAULT_DEDUCTION_SETTINGS, type DeductionCalculationSettings } from '../lib/payrollEngine';
+import { DEFAULT_DEDUCTION_SETTINGS, type DeductionCalculationSettings, type CustomPayrollItem, type ZenginCompanySettings } from '../lib/payrollEngine';
 import { OfficialCompanyCalendarDoc } from '../components/OfficialCompanyCalendarDoc';
 import { OrgChartPrintModal } from '../components/OrgChartPrintModal';
 import { OfficialLaborContractDoc } from '../components/OfficialLaborContractDoc';
@@ -845,8 +845,24 @@ export default function CompanySettingsDashboard() {
     pension_rate: 0.0915,
     employment_insurance_rate: 0.006,
     commuting_allowance_limit: 150000,
-    deduction_settings: { ...DEFAULT_DEDUCTION_SETTINGS } as DeductionCalculationSettings
+    deduction_settings: { ...DEFAULT_DEDUCTION_SETTINGS } as DeductionCalculationSettings,
+    custom_payroll_items: [] as CustomPayrollItem[],
+    zengin_settings: {
+      client_code: '',
+      client_name_kana: '',
+      bank_code: '',
+      bank_name_kana: '',
+      branch_code: '',
+      branch_name_kana: '',
+      account_type: '1',
+      account_number: ''
+    } as ZenginCompanySettings
   });
+  const [newCustomItemName, setNewCustomItemName] = useState('');
+  const [newCustomItemKind, setNewCustomItemKind] = useState<'earning' | 'deduction'>('earning');
+  const [newCustomItemTaxable, setNewCustomItemTaxable] = useState(true);
+  const [newCustomItemOtBase, setNewCustomItemOtBase] = useState(false);
+  const [newCustomItemDefault, setNewCustomItemDefault] = useState<number>(0);
 
   // 6. 就業規則・AI State
   const [employmentRulesText, setEmploymentRulesText] = useState(DEFAULT_EMPLOYMENT_RULES);
@@ -1030,6 +1046,13 @@ export default function CompanySettingsDashboard() {
             deduction_settings: {
               ...DEFAULT_DEDUCTION_SETTINGS,
               ...(tData.payroll_common_settings.deduction_settings || {})
+            },
+            custom_payroll_items: Array.isArray(tData.payroll_common_settings.custom_payroll_items)
+              ? tData.payroll_common_settings.custom_payroll_items
+              : prev.custom_payroll_items,
+            zengin_settings: {
+              ...prev.zengin_settings,
+              ...(tData.payroll_common_settings.zengin_settings || {})
             }
           }));
         }
@@ -6171,9 +6194,255 @@ export default function CompanySettingsDashboard() {
                       </span>
                     </div>
                   </div>
+
+                  {/* 📅 月途中入退社の自動日割り設定 */}
+                  <div className="bg-white p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-black text-slate-800 text-xs">📅 月途中入退社の自動日割り計算（暦日数按分）</div>
+                      <p className="text-[10px] text-slate-500 mt-0.5">
+                        月途中で入社・退職した月給社員の基本給および固定手当を「在籍暦日数 ÷ 当月暦日数」で自動日割り算出します。
+                      </p>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={dedCfg.proration_enabled !== false}
+                        onChange={e => updateDed({ proration_enabled: e.target.checked })}
+                        className="w-4 h-4 rounded accent-indigo-600 cursor-pointer"
+                      />
+                      <span className="font-bold text-slate-700 whitespace-nowrap">
+                        {dedCfg.proration_enabled !== false ? '自動日割りON（おすすめ）' : 'OFF（満額計上）'}
+                      </span>
+                    </label>
+                  </div>
                 </div>
               );
             })()}
+
+            {/* 🏷️ カスタム支給・控除項目マスタ（自社独自の手当・社宅・立替精算等） */}
+            <div className="bg-gradient-to-br from-emerald-50/50 via-white to-teal-50/40 p-5 rounded-2xl border border-emerald-200/80 space-y-4 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-emerald-100">
+                <div>
+                  <h4 className="font-black text-slate-800 text-sm flex items-center gap-1.5">
+                    <span>🏷️</span>
+                    <span>カスタム支給・控除項目マスタ（会社独自の手当・立替・社宅費等）</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    「皆勤手当」「現場手当」「経費立替精算（非課税）」「社宅費控除」「食事代」などを自由に追加できます。
+                  </p>
+                </div>
+              </div>
+
+              {/* 新規追加フォーム */}
+              <div className="bg-white p-3.5 rounded-xl border border-emerald-200 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                <div className="sm:col-span-3">
+                  <label className="text-[10px] font-bold text-slate-500 block mb-1">項目名</label>
+                  <input
+                    type="text"
+                    value={newCustomItemName}
+                    onChange={e => setNewCustomItemName(e.target.value)}
+                    placeholder="例: 皆勤手当 / 社宅費 / 立替精算"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-slate-800"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-slate-500 block mb-1">区分</label>
+                  <select
+                    value={newCustomItemKind}
+                    onChange={e => setNewCustomItemKind(e.target.value as any)}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-bold text-slate-800"
+                  >
+                    <option value="earning">＋ 支給項目</option>
+                    <option value="deduction">－ 控除項目</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-slate-500 block mb-1">課税区分</label>
+                  <select
+                    value={newCustomItemTaxable ? 'taxable' : 'nontaxable'}
+                    onChange={e => setNewCustomItemTaxable(e.target.value === 'taxable')}
+                    disabled={newCustomItemKind === 'deduction'}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-bold text-slate-800 disabled:opacity-50"
+                  >
+                    <option value="taxable">課税対象</option>
+                    <option value="nontaxable">非課税（立替等）</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-slate-500 block mb-1">初期金額(円)</label>
+                  <input
+                    type="number"
+                    value={newCustomItemDefault || ''}
+                    onChange={e => setNewCustomItemDefault(parseInt(e.target.value, 10) || 0)}
+                    placeholder="0"
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2 py-1.5 font-bold text-slate-800 text-right"
+                  />
+                </div>
+                <div className="sm:col-span-3 flex items-center gap-2">
+                  {newCustomItemKind === 'earning' && (
+                    <label className="inline-flex items-center gap-1 cursor-pointer select-none text-[10px] font-bold text-slate-600 whitespace-nowrap">
+                      <input
+                        type="checkbox"
+                        checked={newCustomItemOtBase}
+                        onChange={e => setNewCustomItemOtBase(e.target.checked)}
+                        className="accent-emerald-600"
+                      />
+                      <span>残業基礎</span>
+                    </label>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!newCustomItemName.trim()) return;
+                      const item: CustomPayrollItem = {
+                        id: `custom_${Date.now()}`,
+                        name: newCustomItemName.trim(),
+                        kind: newCustomItemKind,
+                        taxable: newCustomItemKind === 'earning' ? newCustomItemTaxable : false,
+                        include_in_overtime_base: newCustomItemKind === 'earning' ? newCustomItemOtBase : false,
+                        include_in_social_base: newCustomItemKind === 'earning' ? newCustomItemTaxable : false,
+                        default_amount: newCustomItemDefault || 0
+                      };
+                      setPayrollSettings({
+                        ...payrollSettings,
+                        custom_payroll_items: [...(payrollSettings.custom_payroll_items || []), item]
+                      });
+                      setNewCustomItemName('');
+                      setNewCustomItemDefault(0);
+                    }}
+                    className="ml-auto px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-lg shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    ＋ 項目を追加
+                  </button>
+                </div>
+              </div>
+
+              {/* 登録済み項目一覧 */}
+              {(payrollSettings.custom_payroll_items || []).length === 0 ? (
+                <div className="text-[11px] text-slate-400 text-center py-2">
+                  登録済みのカスタム項目はまだありません（必要な項目を追加後、右上の「一括保存」を押してください）
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {(payrollSettings.custom_payroll_items || []).map((item: CustomPayrollItem) => (
+                    <div key={item.id} className="bg-white px-3 py-2 rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className={`text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap shrink-0 ${
+                          item.kind === 'earning' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                        }`}>
+                          {item.kind === 'earning' ? '支給' : '控除'}
+                        </span>
+                        <span className="font-bold text-slate-800 truncate">{item.name}</span>
+                        {item.kind === 'earning' && (
+                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap shrink-0 ${
+                            item.taxable ? 'bg-slate-100 text-slate-600' : 'bg-blue-100 text-blue-700'
+                          }`}>
+                            {item.taxable ? '課税' : '非課税'}
+                          </span>
+                        )}
+                        {(item.default_amount || 0) > 0 && (
+                          <span className="text-[10px] font-mono font-bold text-slate-500 whitespace-nowrap shrink-0">
+                            初期¥{Number(item.default_amount).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayrollSettings({
+                            ...payrollSettings,
+                            custom_payroll_items: (payrollSettings.custom_payroll_items || []).filter((x: CustomPayrollItem) => x.id !== item.id)
+                          });
+                        }}
+                        className="text-rose-500 hover:text-rose-700 font-bold text-xs px-1.5 py-0.5 rounded hover:bg-rose-50 cursor-pointer shrink-0"
+                      >
+                        削除
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* 🏦 全銀（FB）データ出力用 振込元口座設定 */}
+            <div className="bg-slate-50 p-5 rounded-2xl border border-slate-200 space-y-3 text-xs">
+              <div>
+                <h4 className="font-black text-slate-800 text-sm flex items-center gap-1.5">
+                  <span>🏦</span>
+                  <span>全銀（FB）給与振込データ 振込元口座設定</span>
+                </h4>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  ネットバンキング一括振込用の全銀固定長（120バイト）ファイルを出力する際の振込元（会社口座）情報です。
+                </p>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="text-[10px] font-bold text-slate-500 block mb-0.5">委託者コード（10桁）</label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    placeholder="例: 0000123456"
+                    value={payrollSettings.zengin_settings?.client_code || ''}
+                    onChange={e => setPayrollSettings({ ...payrollSettings, zengin_settings: { ...payrollSettings.zengin_settings, client_code: e.target.value } })}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-bold"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-slate-500 block mb-0.5">振込依頼人名（カナ）</label>
+                  <input
+                    type="text"
+                    placeholder="例: カ）ココット"
+                    value={payrollSettings.zengin_settings?.client_name_kana || ''}
+                    onChange={e => setPayrollSettings({ ...payrollSettings, zengin_settings: { ...payrollSettings.zengin_settings, client_name_kana: e.target.value } })}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-500 block mb-0.5">仕向銀行コード（4桁）</label>
+                  <input
+                    type="text"
+                    maxLength={4}
+                    placeholder="例: 0157"
+                    value={payrollSettings.zengin_settings?.bank_code || ''}
+                    onChange={e => setPayrollSettings({ ...payrollSettings, zengin_settings: { ...payrollSettings.zengin_settings, bank_code: e.target.value } })}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-500 block mb-0.5">仕向支店コード（3桁）</label>
+                  <input
+                    type="text"
+                    maxLength={3}
+                    placeholder="例: 101"
+                    value={payrollSettings.zengin_settings?.branch_code || ''}
+                    onChange={e => setPayrollSettings({ ...payrollSettings, zengin_settings: { ...payrollSettings.zengin_settings, branch_code: e.target.value } })}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-bold text-slate-500 block mb-0.5">口座種別</label>
+                  <select
+                    value={payrollSettings.zengin_settings?.account_type || '1'}
+                    onChange={e => setPayrollSettings({ ...payrollSettings, zengin_settings: { ...payrollSettings.zengin_settings, account_type: e.target.value as any } })}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-bold"
+                  >
+                    <option value="1">1: 普通</option>
+                    <option value="2">2: 当座</option>
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="text-[10px] font-bold text-slate-500 block mb-0.5">口座番号（7桁）</label>
+                  <input
+                    type="text"
+                    maxLength={7}
+                    placeholder="例: 0123456"
+                    value={payrollSettings.zengin_settings?.account_number || ''}
+                    onChange={e => setPayrollSettings({ ...payrollSettings, zengin_settings: { ...payrollSettings.zengin_settings, account_number: e.target.value } })}
+                    className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-bold"
+                  />
+                </div>
+              </div>
+            </div>
 
             {/* 🏥 社会保険料率マスタ（協会けんぽ管轄都道府県） */}
             {(() => {

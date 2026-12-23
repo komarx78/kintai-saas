@@ -47,6 +47,9 @@ export interface EmployeePayrollProfile {
   account_type?: 'ordinary' | 'current';
   account_number?: string;
   account_holder?: string;
+  scheduled_daily_hours?: number; // 1日所定労働時間（パート・時給制の有給手当自動計算用、デフォルト8h）
+  custom_earnings?: Record<string, number>; // カスタム支給項目の金額マップ { itemId: amount }
+  custom_deductions?: Record<string, number>; // カスタム控除項目の金額マップ { itemId: amount }
 }
 
 export interface AttendanceSummary {
@@ -60,6 +63,27 @@ export interface AttendanceSummary {
   late_early_hours: number;
 }
 
+export interface CustomPayrollItem {
+  id: string;
+  name: string;
+  kind: 'earning' | 'deduction'; // 支給 | 控除
+  taxable: boolean; // 課税対象か（立替経費精算などは false = 非課税）
+  include_in_overtime_base: boolean; // 残業単価の算定基礎に含めるか
+  include_in_social_base: boolean; // 社会保険・雇用保険の対象に含めるか
+  default_amount?: number; // デフォルト金額
+}
+
+export interface ZenginCompanySettings {
+  client_code: string; // 委託者コード（10桁数字）
+  client_name_kana: string; // 振込依頼人名（半角カナ）
+  bank_code: string; // 仕向銀行コード（4桁）
+  bank_name_kana: string; // 仕向銀行名（半角カナ）
+  branch_code: string; // 仕向支店コード（3桁）
+  branch_name_kana: string; // 仕向支店名（半角カナ）
+  account_type: '1' | '2'; // 1:普通 / 2:当座
+  account_number: string; // 口座番号（7桁）
+}
+
 export interface DeductionCalculationSettings {
   absence_enabled: boolean; // 欠勤控除を行うか
   absence_base_mode: 'base_only' | 'base_and_fixed_allowances'; // 欠勤控除の対象賃金（基本給のみ | 基本給＋固定手当）
@@ -69,6 +93,7 @@ export interface DeductionCalculationSettings {
   late_early_enabled: boolean; // 遅刻・早退控除を行うか
   late_early_base_mode: 'base_only' | 'base_and_fixed_allowances'; // 遅刻・早退控除の対象賃金
   deduction_rounding: 'floor' | 'round' | 'ceil'; // 控除額の端数処理（切り捨て＝従業員有利 | 四捨五入 | 切り上げ）
+  proration_enabled?: boolean; // 月途中入退社の自動日割り計算を行うか（デフォルト: true）
 }
 
 export const DEFAULT_DEDUCTION_SETTINGS: DeductionCalculationSettings = {
@@ -79,7 +104,8 @@ export const DEFAULT_DEDUCTION_SETTINGS: DeductionCalculationSettings = {
   monthly_standard_hours: 160,
   late_early_enabled: true,
   late_early_base_mode: 'base_and_fixed_allowances',
-  deduction_rounding: 'floor'
+  deduction_rounding: 'floor',
+  proration_enabled: true
 };
 
 export interface PayrollSettings {
@@ -95,6 +121,8 @@ export interface PayrollSettings {
   pension_insurance_rate?: number; // 指定があれば上書き
   rounding_method: 'floor' | 'round';
   deduction_settings?: Partial<DeductionCalculationSettings>; // 欠勤・遅刻早退の控除計算設定
+  custom_payroll_items?: CustomPayrollItem[]; // 会社独自カスタム支給・控除項目マスタ
+  zengin_settings?: Partial<ZenginCompanySettings>; // 全銀振込元設定
   scheduled_work_days_in_month?: number; // 当月所定労働日数（absence_days_basis === 'scheduled_days' 時）
   target_month?: number; // 支給対象月 (1〜12月)
   target_year?: number; // 支給対象年 (西暦)
@@ -126,6 +154,11 @@ export interface CalculatedPayslip {
   family_allowance: number;
   commuting_allowance: number;
   special_allowance: number;
+  paid_leave_allowance?: number; // 時給・日給制の有給休暇手当
+  custom_earnings_total?: number; // カスタム支給項目合計
+  custom_earnings?: Record<string, number>;
+  prorated_applied?: boolean; // 月途中入退社の日割り適用フラグ
+  proration_note?: string; // 日割り内訳メモ（例: 入社日割り 16/31日）
   absence_deduction: number;
   late_early_deduction: number;
   total_earnings: number;
@@ -138,6 +171,8 @@ export interface CalculatedPayslip {
   income_tax: number;
   resident_tax: number;
   other_deductions: number;
+  custom_deductions_total?: number; // カスタム控除項目合計
+  custom_deductions?: Record<string, number>;
   total_deductions: number;
 
   // 差引支給額
@@ -306,9 +341,46 @@ export function calculatePayroll(
   let overtimeAllowance = 0;
   let midnightAllowance = 0;
   let holidayAllowance = 0;
+  let paidLeaveAllowance = 0;
   let absenceDeduction = 0;
   let lateEarlyDeduction = 0;
+  let proratedApplied = false;
+  let prorationNote = '';
+  let prorationRatio = 1;
   const finalAbsenceDays = Math.max(0, attendance.absence_days || 0);
+
+  // カスタム支給・控除項目の集計（課税/非課税・残業基礎算入を厳密に分離）
+  const customItemsMaster = settings?.custom_payroll_items || [];
+  const customEarningsMap: Record<string, number> = { ...(profile.custom_earnings || {}) };
+  const customDeductionsMap: Record<string, number> = { ...(profile.custom_deductions || {}) };
+  let customEarningsTaxable = 0;
+  let customEarningsNonTaxable = 0;
+  let customEarningsForOvertime = 0;
+  let customDeductionsTotal = 0;
+
+  customItemsMaster.forEach(item => {
+    if (item.kind === 'earning') {
+      const val = Number(customEarningsMap[item.id] ?? item.default_amount ?? 0);
+      if (val !== 0) {
+        customEarningsMap[item.id] = val;
+        if (item.taxable) {
+          customEarningsTaxable += val;
+        } else {
+          customEarningsNonTaxable += val;
+        }
+        if (item.include_in_overtime_base) {
+          customEarningsForOvertime += val;
+        }
+      }
+    } else if (item.kind === 'deduction') {
+      const val = Number(customDeductionsMap[item.id] ?? item.default_amount ?? 0);
+      if (val !== 0) {
+        customDeductionsMap[item.id] = val;
+        customDeductionsTotal += val;
+      }
+    }
+  });
+  const customEarningsTotal = customEarningsTaxable + customEarningsNonTaxable;
 
   // 🛡️ 労働基準法第37条第1項ただし書（2023年4月1日中小企業完全義務化）:
   // 月60時間超の時間外労働に対する50%以上の割増賃金率対応
@@ -324,6 +396,12 @@ export function calculatePayroll(
     const effectiveBaseHours = attendance.actual_hours >= attendance.overtime_hours ? regularHours : attendance.actual_hours;
     baseSalary = round(effectiveBaseHours * hourlyRate);
 
+    // 🌴 労基法第39条第9項準拠：時給制スタッフの有給休暇手当を自動加算（有給日数 × 1日所定労働時間 × 時給）
+    if ((attendance.paid_leave_days || 0) > 0 && hourlyRate > 0) {
+      const dailyHrs = Math.max(1, Number(profile.scheduled_daily_hours) || 8);
+      paidLeaveAllowance = round(attendance.paid_leave_days * dailyHrs * hourlyRate);
+    }
+
     // 残業割増（60h以内 1.25倍、60h超 1.50倍）
     overtimeAllowance = round((otNormalHours * 1.25 + otOver60Hours * 1.50) * hourlyRate);
     // 深夜割増 (0.25倍)
@@ -333,6 +411,10 @@ export function calculatePayroll(
   } else if (profile.salary_type === 'daily') {
     // 【日給制】
     baseSalary = round(attendance.work_days * profile.base_salary);
+    // 🌴 労基法第39条第9項準拠：日給制スタッフの有給休暇手当を自動加算（有給日数 × 日給）
+    if ((attendance.paid_leave_days || 0) > 0 && profile.base_salary > 0) {
+      paidLeaveAllowance = round(attendance.paid_leave_days * profile.base_salary);
+    }
     const hourlyFromDaily = profile.base_salary / 8;
     // 残業割増（60h以内 1.25倍、60h超 1.50倍）
     overtimeAllowance = round((otNormalHours * 1.25 + otOver60Hours * 1.50) * hourlyFromDaily);
@@ -340,7 +422,6 @@ export function calculatePayroll(
     holidayAllowance = round(attendance.holiday_hours * hourlyFromDaily * 1.35);
   } else {
     // 【月給制】
-    baseSalary = profile.base_salary || 0;
     const dedCfg: DeductionCalculationSettings = {
       ...DEFAULT_DEDUCTION_SETTINGS,
       ...(settings?.deduction_settings || {})
@@ -351,14 +432,48 @@ export function calculatePayroll(
       return Math.floor(val);
     };
 
+    // 📅 月途中入退社の自動日割り計算（暦日数按分）
+    if (dedCfg.proration_enabled !== false) {
+      const evalY = settings?.target_year || (settings?.year_month ? Number(settings.year_month.split('-')[0]) : 0);
+      const evalM = settings?.target_month || (settings?.year_month ? Number(settings.year_month.split('-')[1]) : 0);
+      if (evalY && evalM) {
+        const daysInMonth = new Date(evalY, evalM, 0).getDate();
+        let activeStartDay = 1;
+        let activeEndDay = daysInMonth;
+
+        if (profile.join_date) {
+          const jd = new Date(profile.join_date);
+          if (!isNaN(jd.getTime()) && jd.getFullYear() === evalY && (jd.getMonth() + 1) === evalM && jd.getDate() > 1) {
+            activeStartDay = jd.getDate();
+          }
+        }
+        if (profile.resignation_date) {
+          const rd = new Date(profile.resignation_date);
+          if (!isNaN(rd.getTime()) && rd.getFullYear() === evalY && (rd.getMonth() + 1) === evalM && rd.getDate() < daysInMonth) {
+            activeEndDay = rd.getDate();
+          }
+        }
+
+        if (activeStartDay > 1 || activeEndDay < daysInMonth) {
+          const activeDays = Math.max(0, activeEndDay - activeStartDay + 1);
+          prorationRatio = activeDays / daysInMonth;
+          proratedApplied = true;
+          prorationNote = `入退社日割り (${activeDays}日 / ${daysInMonth}日)`;
+        }
+      }
+    }
+
+    baseSalary = proratedApplied ? round((profile.base_salary || 0) * prorationRatio) : (profile.base_salary || 0);
+
     // 1時間あたり基礎賃金（会社設定の月平均所定労働時間、デフォルト 160h）
-    // 労基法第37条第5項・施行規則第21条（除外手当7種限定列挙）準拠: 役職手当、資格・職能手当、特別手当を算入
+    // 労基法第37条第5項・施行規則第21条（除外手当7種限定列挙）準拠: 役職手当、資格・職能手当、特別手当＋カスタム算入対象を算入
     const monthlyStandardHours = Math.max(1, Number(dedCfg.monthly_standard_hours) || 160);
-    const baseForOvertime = baseSalary + 
+    const fullBaseForOvertime = (profile.base_salary || 0) + 
       (profile.position_allowance || 0) + 
       (profile.qualification_allowance || 0) + 
-      (profile.special_allowance || 0);
-    const hourlyFromMonthly = baseForOvertime / monthlyStandardHours;
+      (profile.special_allowance || 0) +
+      customEarningsForOvertime;
+    const hourlyFromMonthly = fullBaseForOvertime / monthlyStandardHours;
 
     // 法定残業手当（60h以内 1.25倍、60h超 1.50倍）
     const rawOvertime = (otNormalHours * 1.25 + otOver60Hours * 1.50) * hourlyFromMonthly;
@@ -372,9 +487,9 @@ export function calculatePayroll(
         const normalExcess = Math.max(0, Math.min(60, totalOt) - Math.min(60, fixedOt));
         const over60Excess = Math.max(0, totalOt - Math.max(60, fixedOt));
         const actualOvertimeCost = (normalExcess * 1.25 + over60Excess * 1.50) * hourlyFromMonthly;
-        overtimeAllowance = profile.fixed_overtime_allowance + round(actualOvertimeCost);
+        overtimeAllowance = round(profile.fixed_overtime_allowance * prorationRatio) + round(actualOvertimeCost);
       } else {
-        overtimeAllowance = profile.fixed_overtime_allowance;
+        overtimeAllowance = round(profile.fixed_overtime_allowance * prorationRatio);
       }
     } else {
       overtimeAllowance = round(rawOvertime);
@@ -401,12 +516,12 @@ export function calculatePayroll(
 
     const totalWorkedDays = (attendance.work_days || 0) + (attendance.paid_leave_days || 0);
 
-    const allAllowances = (profile.position_allowance || 0) + 
+    const allAllowances = round(((profile.position_allowance || 0) + 
       (profile.qualification_allowance || 0) + 
       (profile.housing_allowance || 0) + 
       (profile.family_allowance || 0) + 
       (profile.special_allowance || 0) + 
-      (profile.fixed_overtime_allowance || 0);
+      (profile.fixed_overtime_allowance || 0)) * prorationRatio);
 
     // 欠勤控除（会社の控除計算設定に完全準拠）
     if (dedCfg.absence_enabled) {
@@ -425,16 +540,16 @@ export function calculatePayroll(
     // 遅刻早退控除（会社の控除計算設定に完全準拠）
     if (dedCfg.late_early_enabled && attendance.late_early_hours > 0) {
       const lateTargetWage = dedCfg.late_early_base_mode === 'base_only'
-        ? baseSalary
-        : baseForOvertime;
+        ? (profile.base_salary || 0)
+        : fullBaseForOvertime;
       lateEarlyDeduction = roundDeduction(attendance.late_early_hours * (lateTargetWage / monthlyStandardHours));
     }
   }
 
-  const positionAllowance = profile.position_allowance || 0;
-  const qualificationAllowance = profile.qualification_allowance || 0;
-  const housingAllowance = profile.housing_allowance || 0;
-  const familyAllowance = profile.family_allowance || 0;
+  const positionAllowance = proratedApplied ? round((profile.position_allowance || 0) * prorationRatio) : (profile.position_allowance || 0);
+  const qualificationAllowance = proratedApplied ? round((profile.qualification_allowance || 0) * prorationRatio) : (profile.qualification_allowance || 0);
+  const housingAllowance = proratedApplied ? round((profile.housing_allowance || 0) * prorationRatio) : (profile.housing_allowance || 0);
+  const familyAllowance = proratedApplied ? round((profile.family_allowance || 0) * prorationRatio) : (profile.family_allowance || 0);
 
   // 通勤手当の自動計算
   // ① 時給制・日額実費は「出勤日数 × 1日往復交通費」
@@ -452,9 +567,10 @@ export function calculatePayroll(
 
   const specialAllowance = profile.special_allowance || 0;
 
-  // 総支給額 (総額)
+  // 総支給額 (総額：有給休暇手当・カスタム支給項目を含む)
   const totalEarnings = Math.max(0, 
     baseSalary + 
+    paidLeaveAllowance +
     overtimeAllowance + 
     midnightAllowance + 
     holidayAllowance + 
@@ -463,7 +579,8 @@ export function calculatePayroll(
     housingAllowance + 
     familyAllowance + 
     commutingAllowance + 
-    specialAllowance - 
+    specialAllowance +
+    customEarningsTotal - 
     absenceDeduction - 
     lateEarlyDeduction
   );
@@ -555,9 +672,9 @@ export function calculatePayroll(
   const totalSocialInsurance = healthInsurance + nursingInsurance + pensionInsurance + employmentInsurance;
 
   // 3. 税金の計算
-  // 課税対象支給額（非課税通勤費を控除）
+  // 課税対象支給額（非課税通勤費および非課税カスタム支給［立替経費精算等］を控除）
   const nonTaxableCommuting = profile.commuting_taxable ? 0 : Math.min(commutingAllowance, 150000);
-  const taxableGross = Math.max(0, totalEarnings - nonTaxableCommuting);
+  const taxableGross = Math.max(0, totalEarnings - nonTaxableCommuting - customEarningsNonTaxable);
   // 税額計算基礎 = 課税支給額 - 社会保険料合計
   const taxBase = Math.max(0, taxableGross - totalSocialInsurance);
 
@@ -598,7 +715,7 @@ export function calculatePayroll(
     }
   }
 
-  const otherDeductions = 0;
+  const otherDeductions = customDeductionsTotal;
 
   // 総控除額（総支給額が0円の場合は給与天引き不能のため控除額も0円とする）
   const finalHealthInsurance = totalEarnings === 0 ? 0 : healthInsurance;
@@ -643,6 +760,11 @@ export function calculatePayroll(
     family_allowance: familyAllowance,
     commuting_allowance: commutingAllowance,
     special_allowance: specialAllowance,
+    paid_leave_allowance: paidLeaveAllowance,
+    custom_earnings_total: customEarningsTotal,
+    custom_earnings: customEarningsMap,
+    prorated_applied: proratedApplied,
+    proration_note: prorationNote,
     absence_deduction: absenceDeduction,
     late_early_deduction: lateEarlyDeduction,
     total_earnings: totalEarnings,
@@ -654,6 +776,8 @@ export function calculatePayroll(
     income_tax: finalIncomeTax,
     resident_tax: finalResidentTax,
     other_deductions: otherDeductions,
+    custom_deductions_total: customDeductionsTotal,
+    custom_deductions: customDeductionsMap,
     total_deductions: totalDeductions,
 
     net_salary: netSalary
