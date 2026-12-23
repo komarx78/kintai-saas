@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import {
   AlertTriangle, CheckCircle2, Download, Edit3, Loader2,
-  Building2, FileSpreadsheet, TrendingUp, TrendingDown, X, ChevronDown, ChevronUp, Clock
+  Building2, FileSpreadsheet, TrendingUp, TrendingDown, X, ChevronDown, ChevronUp, Clock, Copy, Upload
 } from 'lucide-react';
 import {
   calculatePayroll,
@@ -16,6 +16,10 @@ import {
   generateZenginCsv,
   generateAccountingJournalCsv,
   analyzePayrollAnomalies,
+  generateFullPayrollLedgerCsv,
+  generateBulkPayrollImportTemplateCsv,
+  parseBulkPayrollImportCsv,
+  parseFlexibleHoursInput,
   type AccountingSoftwareFormat,
   type ZenginTransferRow
 } from '../lib/payrollExports';
@@ -34,13 +38,15 @@ interface PayrollAdvancedToolsPanelProps {
 interface BulkDraftRow {
   work_days: number;
   actual_hours: number;
+  actual_hours_str?: string;
   overtime_hours: number;
+  overtime_hours_str?: string;
   paid_leave_days: number;
   absence_days: number;
   special_allowance: number;
   other_deductions: number;
   resident_tax: number;
-   resident_tax_manual: boolean;
+  resident_tax_manual: boolean;
   custom_earnings: Record<string, number>;
   custom_deductions: Record<string, number>;
   dirty: boolean;
@@ -91,8 +97,9 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [bulkRows, setBulkRows] = useState<Record<string, BulkDraftRow>>({});
   const [isSavingBulk, setIsSavingBulk] = useState(false);
+  const csvInputRef = useRef<HTMLInputElement | null>(null);
 
-  // 前月給与明細を取得して前月比較・異常値検知を実行
+  // 前月給与明細を取得して前月比較・異常値検知・前月コピー用に保持
   useEffect(() => {
     if (!tenantId || !currentYearMonth) return;
     const prevYm = getPrevYearMonth(currentYearMonth);
@@ -101,7 +108,7 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
       try {
         const { data } = await supabase
           .from('payslips')
-          .select('user_id, total_earnings, total_deductions, net_salary, resident_tax, income_tax')
+          .select('*')
           .eq('tenant_id', tenantId)
           .eq('year_month', prevYm);
         if (!cancelled) setPrevPayslips(data || []);
@@ -123,6 +130,22 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
   const curTotalNet = useMemo(() => payslips.reduce((s, p) => s + Number(p.net_salary || 0), 0), [payslips]);
   const prevTotalNet = useMemo(() => prevPayslips.reduce((s, p) => s + Number(p.net_salary || 0), 0), [prevPayslips]);
   const netDiff = curTotalNet - prevTotalNet;
+
+  // 🏢 会社負担社会保険料（法定福利費）を含めた実質総人件費のリアルタイム試算
+  const totalCompanyLaborCost = useMemo(() => {
+    const empRate = payrollSettings?.employment_insurance_employer_rate ?? 0.0085;
+    return payslips.reduce((sum, p) => {
+      const prof = profilesMap[p.user_id] || {};
+      const gross = Number(p.total_earnings || 0);
+      const health = Number(p.health_insurance || 0);
+      const nursing = Number(p.nursing_insurance || 0);
+      const pension = Number(p.pension_insurance || 0);
+      const empIns = Number(p.employment_insurance || 0);
+      const employerEmp = (empIns > 0 || prof.employment_insurance_enabled) ? Math.round(gross * empRate) : 0;
+      const childCare = pension > 0 ? Math.round((prof.pension_standard_monthly_remuneration || gross) * 0.0036) : 0;
+      return sum + gross + health + nursing + pension + employerEmp + childCare;
+    }, 0);
+  }, [payslips, profilesMap, payrollSettings?.employment_insurance_employer_rate]);
 
   // 🏦 全銀（FB）出力用行データ構築
   const buildZenginRows = (): ZenginTransferRow[] => {
@@ -188,6 +211,112 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
       yayoi: '弥生会計'
     };
     downloadBlob(`給与仕訳_${labelMap[journalFormat]}_${currentYearMonth}.csv`, content);
+  };
+
+  // 📊 全項目フル給与台帳CSV（会社負担社保概算付き）出力
+  const handleExportFullLedgerCsv = () => {
+    if (payslips.length === 0) return alert('出力対象の給与データがありません。');
+    const empRate = payrollSettings?.employment_insurance_employer_rate ?? 0.0085;
+    const content = generateFullPayrollLedgerCsv(currentYearMonth, payslips, profilesMap, empRate);
+    downloadBlob(`全項目給与台帳_${currentYearMonth}.csv`, content);
+  };
+
+  // 📋 前月の日数・時間・特別手当・その他控除を一括コピー
+  const handleCopyFromPreviousMonth = () => {
+    const prevYm = getPrevYearMonth(currentYearMonth);
+    if (prevPayslips.length === 0) {
+      alert(`${prevYm}度の保存済み給与データが見つかりません。`);
+      return;
+    }
+    const prevMap = new Map(prevPayslips.map(p => [p.user_id, p]));
+    let copiedCount = 0;
+    setBulkRows(prev => {
+      const next = { ...prev };
+      Object.keys(next).forEach(uid => {
+        const pSlip = prevMap.get(uid);
+        if (!pSlip) return;
+        const pCustomDedSum = Object.values(pSlip.custom_deductions || {}).reduce((s: number, v: any) => s + (Number(v) || 0), 0);
+        const pPureOther = Math.max(0, Number(pSlip.other_deductions || 0) - pCustomDedSum);
+        const actH = Number(pSlip.actual_hours || 0);
+        const otH = Number(pSlip.overtime_hours || 0);
+        next[uid] = {
+          ...next[uid],
+          work_days: Number(pSlip.work_days || 0),
+          actual_hours: actH,
+          actual_hours_str: String(actH),
+          overtime_hours: otH,
+          overtime_hours_str: String(otH),
+          special_allowance: Number(pSlip.special_allowance || 0),
+          other_deductions: pPureOther,
+          custom_earnings: { ...(pSlip.custom_earnings || next[uid].custom_earnings || {}) },
+          custom_deductions: { ...(pSlip.custom_deductions || next[uid].custom_deductions || {}) },
+          dirty: true,
+          attendanceDirty: true
+        };
+        copiedCount++;
+      });
+      return next;
+    });
+    alert(`📋 前月（${prevYm}度）の出勤日数・労働時間・残業・特別手当・控除を ${copiedCount}名分 コピーしました！\n今月の変更分だけ微調整して「自動計算して一括保存」を押してください。`);
+  };
+
+  // 📥 一括取込用テンプレートCSV出力
+  const handleDownloadImportTemplate = () => {
+    const csv = generateBulkPayrollImportTemplateCsv(payslips, profilesMap);
+    downloadBlob(`勤怠手当一括取込テンプレート_${currentYearMonth}.csv`, csv);
+  };
+
+  // 📤 勤怠・手当CSVインポート処理
+  const handleImportBulkCsvFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const imported = parseBulkPayrollImportCsv(text);
+      if (imported.length === 0) {
+        alert('CSVから有効な行を読み取れませんでした。「CSVテンプレ」の形式をご確認ください。');
+        return;
+      }
+
+      let matchedCount = 0;
+      setBulkRows(prev => {
+        const next = { ...prev };
+        imported.forEach(row => {
+          // 社員ID優先、なければ空白除去後の氏名一致で検索
+          let targetSlip = row.userId ? payslips.find(p => p.user_id === row.userId) : null;
+          if (!targetSlip && row.userName) {
+            const cleanTarget = row.userName.replace(/\s+/g, '');
+            targetSlip = payslips.find(p => resolveDisplayName(p).replace(/\s+/g, '') === cleanTarget);
+          }
+          if (!targetSlip || !next[targetSlip.user_id]) return;
+
+          const cur = next[targetSlip.user_id];
+          const nextAct = row.actual_hours !== undefined ? row.actual_hours : cur.actual_hours;
+          const nextOt = row.overtime_hours !== undefined ? row.overtime_hours : cur.overtime_hours;
+          next[targetSlip.user_id] = {
+            ...cur,
+            work_days: row.work_days !== undefined ? row.work_days : cur.work_days,
+            actual_hours: nextAct,
+            actual_hours_str: String(nextAct),
+            overtime_hours: nextOt,
+            overtime_hours_str: String(nextOt),
+            paid_leave_days: row.paid_leave_days !== undefined ? row.paid_leave_days : cur.paid_leave_days,
+            absence_days: row.absence_days !== undefined ? row.absence_days : cur.absence_days,
+            special_allowance: row.special_allowance !== undefined ? row.special_allowance : cur.special_allowance,
+            other_deductions: row.other_deductions !== undefined ? row.other_deductions : cur.other_deductions,
+            dirty: true,
+            attendanceDirty: true
+          };
+          matchedCount++;
+        });
+        return next;
+      });
+
+      alert(`📤 CSVから ${matchedCount}名分の勤怠・手当データを取り込み、給与・税・保険料を自動再計算しました！\n内容を確認して右下の「自動計算して一括保存する」を押してください。`);
+    } catch (err: any) {
+      alert('CSVの読み込みに失敗しました: ' + (err?.message || ''));
+    }
   };
 
   // ⚡ 1行分の給与を本物の calculatePayroll エンジンで即時再計算するヘルパー
@@ -309,10 +438,14 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
     payslips.forEach(p => {
       const origCustomDedSum = Object.values(p.custom_deductions || {}).reduce((s: number, v: any) => s + (Number(v) || 0), 0);
       const pureOtherDed = Math.max(0, Number(p.other_deductions || 0) - origCustomDedSum);
+      const actH = Number(p.actual_hours || 0);
+      const otH = Number(p.overtime_hours || 0);
       drafts[p.user_id] = {
         work_days: Number(p.work_days || 0),
-        actual_hours: Number(p.actual_hours || 0),
-        overtime_hours: Number(p.overtime_hours || 0),
+        actual_hours: actH,
+        actual_hours_str: String(actH),
+        overtime_hours: otH,
+        overtime_hours_str: String(otH),
         paid_leave_days: Number(p.paid_leave_days || 0),
         absence_days: Number(p.absence_days || 0),
         special_allowance: Number(p.special_allowance || 0),
@@ -509,18 +642,38 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
               </span>
             </div>
           )}
+
+          {totalCompanyLaborCost > 0 && (
+            <div
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs font-bold text-indigo-900 whitespace-nowrap shrink-0"
+              title="総支給額 ＋ 会社負担の社会保険料・労働保険料（法定福利費概算）を含めた会社の実質総人件費です"
+            >
+              <span>🏢 会社負担社保込 総人件費:</span>
+              <span className="font-mono font-black text-indigo-800">¥{totalCompanyLaborCost.toLocaleString()}</span>
+            </div>
+          )}
         </div>
 
-        {/* 右：一括入力/微調整 ＆ 全銀FB ＆ 会計仕訳CSV */}
+        {/* 右：一括入力/微調整 ＆ 全項目台帳CSV ＆ 全銀FB ＆ 会計仕訳CSV */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleOpenBulkModal}
             className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs rounded-xl shadow-2xs transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-            title="パート・時給の出勤日数・労働時間や、全員分の手当・控除・住民税を一覧表で一括入力・自動再計算します"
+            title="パート・時給の出勤日数・労働時間や、全員分の手当・控除・住民税を一覧表で一括入力・前月コピー・CSV取込します"
           >
             <Edit3 className="w-3.5 h-3.5 shrink-0" />
             <span>日数・時間・手当を一括入力</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportFullLedgerCsv}
+            className="px-3 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            title="社労士・税理士提出・エクセル保管用の全項目給与明細一覧CSV（会社負担社保概算付き）を出力"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span>全項目台帳CSV</span>
           </button>
 
           <button
@@ -611,23 +764,59 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
       {isBulkModalOpen && (
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-3 sm:p-4">
           <div className="bg-white rounded-3xl w-full max-w-[1400px] max-h-[90vh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
-            <div className="px-6 py-4 bg-slate-900 text-white flex items-center justify-between gap-4">
+            <div className="px-6 py-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h3 className="font-black text-base flex items-center gap-2">
                   <Clock className="w-4 h-4 text-amber-400" />
                   <span>{currentYearMonth}度 勤怠（日数・時間）＆ 手当・控除 一括入力シート</span>
                 </h3>
                 <p className="text-xs text-slate-300 mt-0.5">
-                  時給パートの<strong>「出勤日数・実労働時間」</strong>や日給・月給の残業・有給・手当を入力すると、時給×時間・日額交通費・雇用保険・源泉所得税まで<strong>その場で0秒自動再計算</strong>されます（タイムカード未運用の現場でもこれだけで完結します）。
+                  労働時間は <strong>「85.5」でも紙タイムカード通りの「85:30」でも自動変換</strong>されます。前月コピーやCSV一括取込にも対応！
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsBulkModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1.5 rounded-lg cursor-pointer shrink-0"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyFromPreviousMonth}
+                  className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  title="前月の出勤日数・労働時間・残業・特別手当・控除を全員分コピーします"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>前月の日数・時間・手当をコピー</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadImportTemplate}
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  title="社員名入りのCSV取込テンプレートをダウンロードします"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSVテンプレ</span>
+                </button>
+                <input
+                  ref={csvInputRef}
+                  type="file"
+                  accept=".csv,text/csv"
+                  onChange={handleImportBulkCsvFile}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => csvInputRef.current?.click()}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs rounded-xl transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  title="外部タイムレコーダー集計やエクセルで作った勤怠・手当CSVを一括で取り込みます"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>勤怠・手当CSV取込</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsBulkModalOpen(false)}
+                  className="text-slate-400 hover:text-white p-1.5 rounded-lg cursor-pointer shrink-0 ml-1"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 overflow-auto p-4">
@@ -715,31 +904,55 @@ export const PayrollAdvancedToolsPanel: React.FC<PayrollAdvancedToolsPanelProps>
                           />
                         </td>
 
-                        {/* 実労働時間 (h) */}
+                        {/* 実労働時間 (h) — 85.5 または 85:30 入力自動変換 */}
                         <td className="p-1.5 bg-amber-50/30">
                           <input
-                            type="number"
-                            step="0.25"
-                            min="0"
-                            value={d.actual_hours}
-                            onChange={e => updateBulkRow(p.user_id, { actual_hours: Math.max(0, parseFloat(e.target.value) || 0) }, true)}
-                            className={`w-20 mx-auto block bg-white border rounded-lg px-2 py-1 text-center font-mono font-bold ${
+                            type="text"
+                            inputMode="decimal"
+                            value={d.actual_hours_str ?? String(d.actual_hours)}
+                            onChange={e => {
+                              const rawStr = e.target.value;
+                              const parsed = parseFlexibleHoursInput(rawStr);
+                              updateBulkRow(p.user_id, { actual_hours_str: rawStr, actual_hours: parsed }, true);
+                            }}
+                            onBlur={() => {
+                              if (d.actual_hours_str !== String(d.actual_hours)) {
+                                setBulkRows(prev => ({
+                                  ...prev,
+                                  [p.user_id]: { ...prev[p.user_id], actual_hours_str: String(d.actual_hours) }
+                                }));
+                              }
+                            }}
+                            placeholder="例: 85.5 / 85:30"
+                            className={`w-22 mx-auto block bg-white border rounded-lg px-2 py-1 text-center font-mono font-bold ${
                               isHourly ? 'border-amber-500 text-amber-950 bg-amber-50/40' : 'border-slate-300'
                             }`}
-                            title="休憩を除いた当月の総実労働時間（残業時間を含む合計時間）"
+                            title="85.5 でも 85:30（85時間30分）でも自動変換されます"
                           />
                         </td>
 
-                        {/* うち残業時間 (h) */}
+                        {/* うち残業時間 (h) — 12.5 または 12:30 入力自動変換 */}
                         <td className="p-1.5 bg-amber-50/30">
                           <input
-                            type="number"
-                            step="0.25"
-                            min="0"
-                            value={d.overtime_hours}
-                            onChange={e => updateBulkRow(p.user_id, { overtime_hours: Math.max(0, parseFloat(e.target.value) || 0) }, true)}
-                            className="w-18 mx-auto block bg-white border border-slate-300 rounded-lg px-2 py-1 text-center font-mono font-bold text-rose-600"
-                            title="法定時間外労働（1.25倍／60h超1.50倍で自動計算）"
+                            type="text"
+                            inputMode="decimal"
+                            value={d.overtime_hours_str ?? String(d.overtime_hours)}
+                            onChange={e => {
+                              const rawStr = e.target.value;
+                              const parsed = parseFlexibleHoursInput(rawStr);
+                              updateBulkRow(p.user_id, { overtime_hours_str: rawStr, overtime_hours: parsed }, true);
+                            }}
+                            onBlur={() => {
+                              if (d.overtime_hours_str !== String(d.overtime_hours)) {
+                                setBulkRows(prev => ({
+                                  ...prev,
+                                  [p.user_id]: { ...prev[p.user_id], overtime_hours_str: String(d.overtime_hours) }
+                                }));
+                              }
+                            }}
+                            placeholder="例: 5.5 / 5:30"
+                            className="w-20 mx-auto block bg-white border border-slate-300 rounded-lg px-2 py-1 text-center font-mono font-bold text-rose-600"
+                            title="12.5 でも 12:30 でも自動変換されます（1.25倍／60h超1.50倍）"
                           />
                         </td>
 

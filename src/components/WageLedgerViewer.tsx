@@ -164,11 +164,20 @@ export const WageLedgerViewer: React.FC<WageLedgerViewerProps> = ({
       if (!actualPayslip) {
         try {
           if (tenantId) {
-            const raw = localStorage.getItem(`saved_payslips_${tenantId}_${targetYM}`);
-            if (raw) {
-              const list = JSON.parse(raw);
+            const rawMf = localStorage.getItem(`mf_payslips_${tenantId}`);
+            if (rawMf) {
+              const list = JSON.parse(rawMf);
               if (Array.isArray(list)) {
-                actualPayslip = list.find((p: any) => p.user_id === currentEmployee.id);
+                actualPayslip = list.find((p: any) => p.user_id === currentEmployee.id && p.year_month === targetYM) || null;
+              }
+            }
+            if (!actualPayslip) {
+              const rawLegacy = localStorage.getItem(`saved_payslips_${tenantId}_${targetYM}`);
+              if (rawLegacy) {
+                const list = JSON.parse(rawLegacy);
+                if (Array.isArray(list)) {
+                  actualPayslip = list.find((p: any) => p.user_id === currentEmployee.id) || null;
+                }
               }
             }
           }
@@ -218,23 +227,30 @@ export const WageLedgerViewer: React.FC<WageLedgerViewerProps> = ({
       // 確定実績データからの完全マッピング（実DB値の直接展開）
       const workDays = Number(actualPayslip.work_days || 0);
       const totalWorkHours = Number(actualPayslip.actual_hours || 0);
-      const prescribedHours = Math.max(0, workDays * 8);
       const overtimeHours = Number(actualPayslip.overtime_hours || 0);
       const midnightHours = Number(actualPayslip.midnight_hours || 0);
       const holidayHours = Number(actualPayslip.holiday_hours || 0);
+      const prescribedHours = totalWorkHours > 0
+        ? Math.max(0, Number((totalWorkHours - overtimeHours - holidayHours).toFixed(2)))
+        : Math.max(0, workDays * 8);
       const paidLeaveRemaining = Number(actualPayslip.paid_leave_remaining || 0);
 
       const basePay = Number(actualPayslip.base_salary || 0);
       const overtimePay = Number(actualPayslip.overtime_allowance || 0);
       const midnightPay = Number(actualPayslip.midnight_allowance || 0);
       const holidayPay = Number(actualPayslip.holiday_allowance || 0);
+      const customEarnSum = actualPayslip.custom_earnings && typeof actualPayslip.custom_earnings === 'object'
+        ? Object.values(actualPayslip.custom_earnings).reduce((s: number, v: any) => s + (Number(v) || 0), 0)
+        : 0;
       const allowanceTotal = Number(
+        (actualPayslip.paid_leave_allowance || 0) +
         (actualPayslip.commuting_allowance || 0) + 
         (actualPayslip.position_allowance || 0) + 
         (actualPayslip.housing_allowance || 0) + 
         (actualPayslip.qualification_allowance || 0) + 
         (actualPayslip.family_allowance || 0) + 
-        (actualPayslip.special_allowance || 0)
+        (actualPayslip.special_allowance || 0) +
+        customEarnSum
       );
       const gross = Number(actualPayslip.total_earnings || (basePay + overtimePay + midnightPay + holidayPay + allowanceTotal));
       // 🛡️ 所得税法第9条・所令20条の2: 非課税通勤手当（月15万円上限）を課税支給額から除外

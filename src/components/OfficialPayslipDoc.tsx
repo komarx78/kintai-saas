@@ -183,7 +183,12 @@ export const OfficialPayslipDoc: React.FC<OfficialPayslipDocProps> = ({ payslip,
   if (payslip.child_care_support && payslip.child_care_support > 0) deductionsList.push({ label: '子ども・子育て支援金', amount: payslip.child_care_support });
   if (payslip.pension_insurance && payslip.pension_insurance > 0) deductionsList.push({ label: '厚生年金保険料', amount: payslip.pension_insurance });
   if (payslip.employment_insurance && payslip.employment_insurance > 0) deductionsList.push({ label: '雇用保険料', amount: payslip.employment_insurance });
-  if (payslip.income_tax && payslip.income_tax > 0) deductionsList.push({ label: '所得税', amount: payslip.income_tax });
+  if (payslip.income_tax && payslip.income_tax !== 0) {
+    deductionsList.push({
+      label: payslip.income_tax < 0 ? '所得税（年末調整還付）' : '所得税',
+      amount: payslip.income_tax
+    });
+  }
   if (payslip.resident_tax && payslip.resident_tax > 0) deductionsList.push({ label: '住民税', amount: payslip.resident_tax });
   if (payslip.other_deductions && payslip.other_deductions > 0) deductionsList.push({ label: 'その他控除', amount: payslip.other_deductions });
 

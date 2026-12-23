@@ -88,12 +88,13 @@ export interface ZenginTransferRow {
 }
 
 /**
- * 🏦 全銀（FB）固定長120バイトフォーマット生成（総合振込 / 給与振込）
+ * 🏦 全銀（FB）固定長120バイトフォーマット生成（11:給与振込 / 12:賞与振込）
  */
 export function generateZenginFixedLength(
   company: Partial<ZenginCompanySettings>,
   paymentDateYmd: string, // YYYY-MM-DD
-  rows: ZenginTransferRow[]
+  rows: ZenginTransferRow[],
+  kindCode: '11' | '12' = '11'
 ): string {
   const validRows = rows.filter(r => r.amount > 0);
   const mmdd = paymentDateYmd && paymentDateYmd.length >= 10
@@ -103,7 +104,7 @@ export function generateZenginFixedLength(
   // 1. ヘッダーレコード（120バイト）
   const header = [
     '1', // データ区分: ヘッダー
-    '11', // 種別コード: 11=給与振込
+    kindCode, // 種別コード: 11=給与振込 / 12=賞与振込
     '0', // コード区分: 0=JIS
     padNum(company.client_code || '0000000000', 10),
     toZenginKana(company.client_name_kana || 'ｶｲｼｬﾒｲ', 40),
@@ -185,7 +186,7 @@ export type AccountingSoftwareFormat = 'mf' | 'freee' | 'yayoi';
 export interface PayrollJournalTotals {
   yearMonth: string; // YYYY-MM
   paymentDate: string; // YYYY-MM-DD
-  totalSalaryTaxable: number; // 給料手当（通勤費除く）
+  totalSalaryTaxable: number; // 給料手当または賞与（通勤費除く）
   totalCommuting: number; // 通勤交通費
   totalHealthAndNursing: number; // 預り金（健康保険・介護保険）
   totalPension: number; // 預り金（厚生年金）
@@ -194,6 +195,8 @@ export interface PayrollJournalTotals {
   totalResidentTax: number; // 預り金（住民税）
   totalOtherDeductions: number; // その他控除（社宅・立替等）
   totalNetPay: number; // 未払費用（差引支給額）
+  isBonus?: boolean; // 賞与仕訳モード
+  customTitle?: string;
 }
 
 export function generateAccountingJournalCsv(
@@ -202,11 +205,13 @@ export function generateAccountingJournalCsv(
 ): string {
   const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   const dateSlash = (totals.paymentDate || `${totals.yearMonth}-25`).replace(/-/g, '/');
-  const desc = `${totals.yearMonth}度 給与計上`;
+  const desc = totals.customTitle || (totals.isBonus ? `${totals.yearMonth} 賞与計上` : `${totals.yearMonth}度 給与計上`);
+  const salaryAccountName = totals.isBonus ? '賞与' : '給料手当';
+  const payableSubName = totals.isBonus ? '未払賞与' : '未払給与';
 
   const debitRows: Array<{ account: string; sub: string; tax: string; amount: number }> = [];
   if (totals.totalSalaryTaxable > 0) {
-    debitRows.push({ account: '給料手当', sub: '', tax: '対象外', amount: Math.round(totals.totalSalaryTaxable) });
+    debitRows.push({ account: salaryAccountName, sub: '', tax: '対象外', amount: Math.round(totals.totalSalaryTaxable) });
   }
   if (totals.totalCommuting > 0) {
     debitRows.push({ account: '旅費交通費', sub: '通勤手当', tax: '課対仕入10%', amount: Math.round(totals.totalCommuting) });
@@ -232,7 +237,7 @@ export function generateAccountingJournalCsv(
     creditRows.push({ account: '預り金', sub: 'その他控除', tax: '対象外', amount: Math.round(totals.totalOtherDeductions) });
   }
   if (totals.totalNetPay > 0) {
-    creditRows.push({ account: '未払費用', sub: '未払給与', tax: '対象外', amount: Math.round(totals.totalNetPay) });
+    creditRows.push({ account: '未払費用', sub: payableSubName, tax: '対象外', amount: Math.round(totals.totalNetPay) });
   }
 
   const maxRows = Math.max(debitRows.length, creditRows.length);
@@ -452,6 +457,29 @@ export function analyzePayrollAnomalies(
       });
     }
 
+    // 🛡️ 扶養内パート・アルバイト（社会保険未加入の時給制）の年収の壁（月8.8万=106万壁 / 月10.83万=130万壁）超過ペース検知
+    const isSocialUnjoinedHourly = salType === 'hourly' && prof?.health_insurance_enabled === false && prof?.pension_insurance_enabled === false;
+    if (isSocialUnjoinedHourly) {
+      const wageExcludingCommuting = Math.max(0, curGross - Number(slip.commuting_allowance || 0));
+      if (curGross >= 108334) {
+        anomalies.push({
+          userId: uid,
+          userName: uname,
+          severity: 'warning',
+          title: `扶養の壁(130万円ペース)超過注意: 月額 ¥${curGross.toLocaleString()}`,
+          detail: '社保未加入パートですが、通勤費込み月額が108,334円（年換算130万円）以上となっています。扶養内希望の場合はシフト調整をご確認ください。'
+        });
+      } else if (wageExcludingCommuting >= 88000) {
+        anomalies.push({
+          userId: uid,
+          userName: uname,
+          severity: 'info',
+          title: `社保加入目安(月8.8万円)超過: 通勤費除き ¥${wageExcludingCommuting.toLocaleString()}`,
+          detail: '所定内賃金が月88,000円（年換算106万円）以上のペースです（週20時間以上等の要件を満たす場合は社保加入対象）。'
+        });
+      }
+    }
+
     // 日割り適用中のお知らせ
     if (slip.prorated_applied) {
       anomalies.push({
@@ -501,7 +529,7 @@ export function buildWithholdingTaxSummary(
     const headcount = slips.length + bonuses.length;
     const totalTaxableEarnings =
       slips.reduce((s, p) => s + Math.max(0, Number(p.total_earnings || 0) - Number(p.commuting_allowance || 0)), 0) +
-      bonuses.reduce((s, b) => s + Number(b.bonus_amount || b.gross_amount || 0), 0);
+      bonuses.reduce((s, b) => s + Number(b.bonus_gross || b.bonus_amount || b.gross_amount || 0), 0);
     const totalIncomeTax =
       slips.reduce((s, p) => s + Number(p.income_tax || 0), 0) +
       bonuses.reduce((s, b) => s + Number(b.income_tax || 0), 0);
@@ -638,4 +666,219 @@ export function calculateSanteiKisoReport(
         : '3ヶ月平均で正常算定'
     };
   });
+}
+
+// ============================================================================
+// 6. 現場時短ユーティリティ：HH:MM ➔ 10進時間変換 / 全項目給与台帳CSV / 勤怠CSV取込
+// ============================================================================
+
+/**
+ * ⏱️ 紙タイムカード等の「85:30」「85時間30分」を 85.5 時間に自動変換（通常の 85.5 もそのまま解釈）
+ */
+export function parseFlexibleHoursInput(raw: string | number): number {
+  if (typeof raw === 'number') return isNaN(raw) ? 0 : Math.max(0, raw);
+  const str = String(raw || '').trim()
+    .replace(/[０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xfee0))
+    .replace(/：/g, ':');
+  if (!str) return 0;
+
+  const colonMatch = str.match(/^(\d+)\s*:\s*(\d{1,2})$/);
+  if (colonMatch) {
+    const h = parseInt(colonMatch[1], 10) || 0;
+    const m = parseInt(colonMatch[2], 10) || 0;
+    return Number((h + m / 60).toFixed(2));
+  }
+  const jpMatch = str.match(/^(\d+)\s*時間\s*(\d{1,2})?\s*分?$/);
+  if (jpMatch) {
+    const h = parseInt(jpMatch[1], 10) || 0;
+    const m = parseInt(jpMatch[2] || '0', 10) || 0;
+    return Number((h + m / 60).toFixed(2));
+  }
+  const val = parseFloat(str);
+  return isNaN(val) ? 0 : Math.max(0, val);
+}
+
+/**
+ * 📊 全項目フル給与台帳CSV生成（会社負担法定福利費概算・実質総人件費付き）
+ */
+export function generateFullPayrollLedgerCsv(
+  yearMonth: string,
+  payslips: any[],
+  profilesMap: Record<string, any>,
+  employerEmpInsRate: number = 0.0085
+): string {
+  const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const headers = [
+    '対象年月', '氏名', '部署', '給与形態', '契約単価/基本給マスタ',
+    '出勤日数', '実労働時間(h)', '残業時間(h)', '深夜時間(h)', '休日時間(h)', '有給取得(日)', '欠勤日数(日)',
+    '基本給(支給)', '有給休暇手当', '残業手当', '深夜手当', '休日手当',
+    '役職手当', '資格手当', '住宅手当', '家族手当', '通勤手当', '特別手当', '欠勤・遅早控除', '総支給額(A)',
+    '健康保険', '介護保険', '厚生年金', '雇用保険(本人)', '源泉所得税', '住民税', 'その他控除', '控除合計(B)',
+    '差引手取額(A-B)', '会社負担社保概算(C)', '会社実質総人件費(A+C)'
+  ];
+
+  const rows = payslips.map(p => {
+    const prof = profilesMap[p.user_id] || {};
+    const name = p.user_name || p.user?.name || '従業員';
+    const dept = p.user?.department || prof.department || '';
+    const st = prof.salary_type || p.salary_type || 'monthly';
+    const stLabel = st === 'hourly' ? '時給制' : st === 'daily' ? '日給制' : '月給制';
+    const masterUnit = st === 'hourly' ? Number(prof.hourly_wage ?? p.hourly_wage ?? 0) : Number(prof.base_salary ?? p.base_salary ?? 0);
+
+    const gross = Number(p.total_earnings || 0);
+    const health = Number(p.health_insurance || 0);
+    const nursing = Number(p.nursing_insurance || 0);
+    const pension = Number(p.pension_insurance || 0);
+    const empIns = Number(p.employment_insurance || 0);
+    // 会社負担法定福利費概算＝健保・介護・厚年（労使折半＝同額）＋子ども子育て拠出金相当(0.36%)＋雇用保険事業主負担
+    const employerEmpIns = (empIns > 0 || prof.employment_insurance_enabled) ? Math.round(gross * employerEmpInsRate) : 0;
+    const employerChildCare = pension > 0 ? Math.round((prof.pension_standard_monthly_remuneration || gross) * 0.0036) : 0;
+    const employerSocialEst = health + nursing + pension + employerEmpIns + employerChildCare;
+
+    return [
+      yearMonth,
+      name,
+      dept,
+      stLabel,
+      masterUnit,
+      Number(p.work_days || 0),
+      Number(p.actual_hours || 0),
+      Number(p.overtime_hours || 0),
+      Number(p.midnight_hours || 0),
+      Number(p.holiday_hours || 0),
+      Number(p.paid_leave_days || 0),
+      Number(p.absence_days || 0),
+      Number(p.base_salary || 0),
+      Number(p.paid_leave_allowance || 0),
+      Number(p.overtime_allowance || 0),
+      Number(p.midnight_allowance || 0),
+      Number(p.holiday_allowance || 0),
+      Number(p.position_allowance || 0),
+      Number(p.qualification_allowance || 0),
+      Number(p.housing_allowance || 0),
+      Number(p.family_allowance || 0),
+      Number(p.commuting_allowance || 0),
+      Number(p.special_allowance || 0),
+      Number(p.absence_deduction || 0) + Number(p.late_early_deduction || 0),
+      gross,
+      health,
+      nursing,
+      pension,
+      empIns,
+      Number(p.income_tax || 0),
+      Number(p.resident_tax || 0),
+      Number(p.other_deductions || 0),
+      Number(p.total_deductions || 0),
+      Number(p.net_salary || 0),
+      employerSocialEst,
+      gross + employerSocialEst
+    ].map(esc).join(',');
+  });
+
+  return '\uFEFF' + [headers.map(esc).join(','), ...rows].join('\r\n');
+}
+
+/**
+ * 📥 一括勤怠・手当取込用テンプレートCSV生成
+ */
+export function generateBulkPayrollImportTemplateCsv(payslips: any[], profilesMap: Record<string, any>): string {
+  const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const headers = [
+    '社員ID(変更不可)', '従業員氏名', '給与形態(参照)', '出勤日数', '実労働時間(85.5または85:30可)',
+    'うち残業時間', '有給取得日数', '欠勤日数', '特別手当(円)', 'その他控除(円)'
+  ];
+  const rows = payslips.map(p => {
+    const prof = profilesMap[p.user_id] || {};
+    const st = prof.salary_type || p.salary_type || 'monthly';
+    const stLabel = st === 'hourly' ? '時給' : st === 'daily' ? '日給' : '月給';
+    return [
+      p.user_id,
+      p.user_name || p.user?.name || '従業員',
+      stLabel,
+      Number(p.work_days || 0),
+      Number(p.actual_hours || 0),
+      Number(p.overtime_hours || 0),
+      Number(p.paid_leave_days || 0),
+      Number(p.absence_days || 0),
+      Number(p.special_allowance || 0),
+      Number(p.other_deductions || 0)
+    ].map(esc).join(',');
+  });
+  return '\uFEFF' + [headers.map(esc).join(','), ...rows].join('\r\n');
+}
+
+/**
+ * 📤 勤怠・手当CSVパーサー（社員IDまたは氏名で柔軟マッチング）
+ */
+export function parseBulkPayrollImportCsv(csvText: string): Array<{
+  userId?: string;
+  userName?: string;
+  work_days?: number;
+  actual_hours?: number;
+  overtime_hours?: number;
+  paid_leave_days?: number;
+  absence_days?: number;
+  special_allowance?: number;
+  other_deductions?: number;
+}> {
+  const clean = csvText.replace(/^\uFEFF/, '').trim();
+  if (!clean) return [];
+  const lines = clean.split(/\r?\n/).filter(l => l.trim().length > 0);
+  if (lines.length < 2) return [];
+
+  const splitCsvLine = (line: string): string[] => {
+    const res: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        res.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    res.push(cur.trim());
+    return res;
+  };
+
+  const headerCols = splitCsvLine(lines[0]);
+  const findCol = (keywords: string[]) =>
+    headerCols.findIndex(h => keywords.some(k => h.includes(k)));
+
+  const idxId = findCol(['社員ID', 'user_id', 'ID']);
+  const idxName = findCol(['氏名', '名前', '従業員']);
+  const idxDays = findCol(['出勤']);
+  const idxHours = findCol(['実労働', '総労働', '労働時間']);
+  const idxOt = findCol(['残業', '時間外']);
+  const idxLeave = findCol(['有給', '有休']);
+  const idxAbs = findCol(['欠勤']);
+  const idxSpec = findCol(['特別手当', '臨時手当']);
+  const idxDed = findCol(['その他控除', '控除']);
+
+  const parsed: ReturnType<typeof parseBulkPayrollImportCsv> = [];
+  for (let i = 1; i < lines.length; i++) {
+    const cols = splitCsvLine(lines[i]);
+    if (cols.length === 0) continue;
+    const item: any = {};
+    if (idxId >= 0 && cols[idxId]) item.userId = cols[idxId];
+    if (idxName >= 0 && cols[idxName]) item.userName = cols[idxName];
+    if (idxDays >= 0 && cols[idxDays] !== undefined && cols[idxDays] !== '') item.work_days = parseFloat(cols[idxDays]) || 0;
+    if (idxHours >= 0 && cols[idxHours] !== undefined && cols[idxHours] !== '') item.actual_hours = parseFlexibleHoursInput(cols[idxHours]);
+    if (idxOt >= 0 && cols[idxOt] !== undefined && cols[idxOt] !== '') item.overtime_hours = parseFlexibleHoursInput(cols[idxOt]);
+    if (idxLeave >= 0 && cols[idxLeave] !== undefined && cols[idxLeave] !== '') item.paid_leave_days = parseFloat(cols[idxLeave]) || 0;
+    if (idxAbs >= 0 && cols[idxAbs] !== undefined && cols[idxAbs] !== '') item.absence_days = parseFloat(cols[idxAbs]) || 0;
+    if (idxSpec >= 0 && cols[idxSpec] !== undefined && cols[idxSpec] !== '') item.special_allowance = parseInt(cols[idxSpec].replace(/,/g, ''), 10) || 0;
+    if (idxDed >= 0 && cols[idxDed] !== undefined && cols[idxDed] !== '') item.other_deductions = parseInt(cols[idxDed].replace(/,/g, ''), 10) || 0;
+    if (item.userId || item.userName) parsed.push(item);
+  }
+  return parsed;
 }

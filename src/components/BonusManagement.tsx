@@ -5,8 +5,17 @@ import { extractPrefectureCodeFromAddress } from '../lib/socialInsurance';
 import { 
   Gift, CheckCircle2, Save, Send, RotateCcw, 
   Printer, Plus, Trash2, Eye, Users, Award,
-  ChevronDown, Lock, Unlock, Settings as SettingsIcon, Check, X
+  ChevronDown, Lock, Unlock, Settings as SettingsIcon, Check, X,
+  Building2, Download, FileSpreadsheet
 } from 'lucide-react';
+import {
+  generateZenginFixedLength,
+  generateZenginCsv,
+  generateAccountingJournalCsv,
+  type AccountingSoftwareFormat,
+  type ZenginTransferRow
+} from '../lib/payrollExports';
+import type { ZenginCompanySettings } from '../lib/payrollEngine';
 
 export interface BonusBaseSalaryConfig {
   include_base: boolean; // 基本給（常時 true）
@@ -74,6 +83,8 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
   const [companyName, setCompanyName] = useState<string>('');
   const [companySealUrl, setCompanySealUrl] = useState<string>('');
   const [companyPrefectureCode, setCompanyPrefectureCode] = useState<string>('13');
+  const [zenginSettings, setZenginSettings] = useState<Partial<ZenginCompanySettings>>({});
+  const [bonusJournalFormat, setBonusJournalFormat] = useState<AccountingSoftwareFormat>('mf');
 
   // 一括倍率・金額入力用のState
   const [fullTimeMultiplier, setFullTimeMultiplier] = useState<string>('2.0'); // 正社員: 基本給の◯ヶ月分
@@ -107,7 +118,14 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
         if (tData.company_seal_url) setCompanySealUrl(tData.company_seal_url);
         const pref = tData.prefecture_code || (tData.address ? extractPrefectureCodeFromAddress(tData.address) : '13');
         if (pref) setCompanyPrefectureCode(pref);
+        if (tData.payroll_common_settings?.zengin_settings) {
+          setZenginSettings(tData.payroll_common_settings.zengin_settings);
+        }
       }
+      try {
+        const { data: pSet } = await supabase.from('payroll_settings').select('zengin_settings').eq('tenant_id', tenantId).maybeSingle();
+        if (pSet?.zengin_settings) setZenginSettings(pSet.zengin_settings);
+      } catch (_) {}
 
       // LocalStorageから会社社印フォールバック（自社キー限定）
       const sealStored = tenantId ? localStorage.getItem(`company_seal_image_${tenantId}`) : null;
@@ -252,7 +270,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
           const deductions = calculateBonusDeductions({
             bonusGross: gross,
             lastMonthTaxBase,
-            dependentsCount: payProf?.dependents_count || 0,
+            dependentsCount: (payProf?.dependents_count || 0) + ((payProf?.has_spouse || profile?.has_spouse) ? 1 : 0),
             birthDate: payProf?.birth_date || profile.birth_date || localMaster.birth_date,
             targetDate: `${currentYear}-07-10`,
             prefectureCode: payProf?.prefecture_code || (tData?.prefecture_code || (tData?.address ? extractPrefectureCodeFromAddress(tData.address) : '13')),
@@ -380,7 +398,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
               const deductions = calculateBonusDeductions({
                 bonusGross: gross,
                 lastMonthTaxBase,
-                dependentsCount: payProf?.dependents_count || 0,
+                dependentsCount: (payProf?.dependents_count || 0) + ((payProf?.has_spouse || profile?.has_spouse) ? 1 : 0),
                 birthDate: payProf?.birth_date || profile.birth_date || localMaster.birth_date,
                 targetDate: camp.payment_date,
                 prefectureCode: payProf?.prefecture_code || (tData?.prefecture_code || (tData?.address ? extractPrefectureCodeFromAddress(tData.address) : '13')),
@@ -479,7 +497,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
     const deductions = calculateBonusDeductions({
       bonusGross: gross,
       lastMonthTaxBase,
-      dependentsCount: profile?.dependents_count || 0,
+      dependentsCount: (profile?.dependents_count || 0) + (profile?.has_spouse ? 1 : 0),
       birthDate: profile?.birth_date,
       targetDate: currentCampaign?.payment_date,
       prefectureCode: prefCode,
@@ -546,7 +564,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
         const deductions = calculateBonusDeductions({
           bonusGross: gross,
           lastMonthTaxBase,
-          dependentsCount: profile?.dependents_count || 0,
+          dependentsCount: (profile?.dependents_count || 0) + (profile?.has_spouse ? 1 : 0),
           birthDate: profile?.birth_date,
           targetDate: currentCampaign?.payment_date,
           prefectureCode: prefCode,
@@ -774,7 +792,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
       const deductions = calculateBonusDeductions({
         bonusGross: amt,
         lastMonthTaxBase,
-        dependentsCount: profile?.dependents_count || 0,
+        dependentsCount: (profile?.dependents_count || 0) + (profile?.has_spouse ? 1 : 0),
         birthDate: profile?.birth_date,
         targetDate: currentCampaign?.payment_date,
         prefectureCode: prefCode,
@@ -834,7 +852,7 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
         const deductions = calculateBonusDeductions({
           bonusGross: amt,
           lastMonthTaxBase,
-          dependentsCount: profile?.dependents_count || 0,
+          dependentsCount: (profile?.dependents_count || 0) + (profile?.has_spouse ? 1 : 0),
           birthDate: profile?.birth_date,
           targetDate: currentCampaign?.payment_date,
           prefectureCode: prefCode,
@@ -1030,6 +1048,85 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
     return acc;
   }, { gross: 0, social: 0, tax: 0, net: 0 });
 
+  // 12. 賞与 全銀FB固定長(.txt) / 全銀CSV / 会計仕訳CSV 出力
+  const downloadBonusBlob = (filename: string, content: string, mime = 'text/csv;charset=utf-8;') => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const buildBonusZenginRows = (): ZenginTransferRow[] => {
+    if (!currentCampaign) return [];
+    return currentCampaign.records.map(r => {
+      const prof: any = payrollProfilesMap.get(r.user_id) || {};
+      let lm: any = {};
+      try {
+        const raw = localStorage.getItem(`employee_master_backup_${r.user_id}`);
+        if (raw) lm = JSON.parse(raw);
+      } catch (_) {}
+      return {
+        employeeCode: prof.employee_code || String(r.user_id || '').slice(0, 8),
+        employeeName: r.user_name || '従業員',
+        bankCode: prof.bank_code || lm.bank_code || '',
+        bankName: prof.bank_name || lm.bank_name || '',
+        branchCode: prof.branch_code || lm.branch_code || '',
+        branchName: prof.branch_name || lm.branch_name || '',
+        accountType: prof.account_type || lm.account_type || 'ordinary',
+        accountNumber: prof.account_number || lm.account_number || '',
+        accountHolder: prof.account_holder || lm.account_holder || r.user_name || '',
+        amount: Number(r.net_pay || 0)
+      };
+    });
+  };
+
+  const handleExportBonusZenginTxt = () => {
+    if (!currentCampaign || currentCampaign.records.length === 0) return alert('賞与データがありません。');
+    const content = generateZenginFixedLength(zenginSettings, currentCampaign.payment_date, buildBonusZenginRows(), '12');
+    downloadBonusBlob(`全銀FB賞与振込_${currentCampaign.payment_date}.txt`, content, 'text/plain;charset=utf-8;');
+  };
+
+  const handleExportBonusZenginCsv = () => {
+    if (!currentCampaign || currentCampaign.records.length === 0) return alert('賞与データがありません。');
+    const content = generateZenginCsv(buildBonusZenginRows());
+    downloadBonusBlob(`全銀CSV賞与振込_${currentCampaign.payment_date}.csv`, content);
+  };
+
+  const handleExportBonusJournalCsv = () => {
+    if (!currentCampaign || currentCampaign.records.length === 0) return alert('賞与データがありません。');
+    const recs = currentCampaign.records;
+    const totalHealthAndNursing = recs.reduce((s, r) => s + Number(r.health_insurance || 0) + Number(r.nursing_insurance || 0), 0);
+    const totalPension = recs.reduce((s, r) => s + Number(r.welfare_pension || 0), 0);
+    const totalEmployment = recs.reduce((s, r) => s + Number(r.employment_insurance || 0), 0);
+    const ym = (currentCampaign.payment_date || '').slice(0, 7) || `${new Date().getFullYear()}-07`;
+    const content = generateAccountingJournalCsv(bonusJournalFormat, {
+      yearMonth: ym,
+      paymentDate: currentCampaign.payment_date,
+      totalSalaryTaxable: totals.gross,
+      totalCommuting: 0,
+      totalHealthAndNursing,
+      totalPension,
+      totalEmployment,
+      totalIncomeTax: totals.tax,
+      totalResidentTax: 0,
+      totalOtherDeductions: 0,
+      totalNetPay: totals.net,
+      isBonus: true,
+      customTitle: currentCampaign.title
+    });
+    const labelMap: Record<AccountingSoftwareFormat, string> = {
+      mf: 'マネーフォワード',
+      freee: 'freee会計',
+      yayoi: '弥生会計'
+    };
+    downloadBonusBlob(`賞与仕訳_${labelMap[bonusJournalFormat]}_${currentCampaign.payment_date}.csv`, content);
+  };
+
   if (isLoading) {
     return (
       <div className="bg-white rounded-3xl p-16 flex flex-col items-center justify-center border border-slate-200 shadow-sm">
@@ -1119,11 +1216,50 @@ export const BonusManagement: React.FC<BonusManagementProps> = ({ tenantId }) =>
           {/* 印刷 */}
           <button
             onClick={() => window.print()}
-            className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black px-4 py-2.5 rounded-2xl shadow-sm transition cursor-pointer"
+            className="flex items-center gap-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black px-4 py-2.5 rounded-2xl shadow-sm transition cursor-pointer whitespace-nowrap shrink-0"
           >
             <Printer className="w-4 h-4 text-amber-300" />
             支給一覧表を印刷
           </button>
+
+          {/* 🏦 賞与 全銀FB & 会計仕訳CSV */}
+          <button
+            type="button"
+            onClick={handleExportBonusZenginTxt}
+            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold px-3.5 py-2.5 rounded-2xl shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0"
+            title="銀行振込用の120バイト全銀固定長ファイル（種別12:賞与振込）を出力"
+          >
+            <Building2 className="w-4 h-4 text-cyan-300" />
+            <span>全銀FB(.txt)</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleExportBonusZenginCsv}
+            className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold px-3 py-2.5 rounded-2xl transition cursor-pointer whitespace-nowrap shrink-0"
+            title="ネットバンキング一括振込用CSVを出力"
+          >
+            <Download className="w-4 h-4" />
+            <span>全銀CSV</span>
+          </button>
+          <div className="flex items-center bg-emerald-50 border border-emerald-200 rounded-2xl p-0.5 shrink-0 print:hidden">
+            <select
+              value={bonusJournalFormat}
+              onChange={e => setBonusJournalFormat(e.target.value as AccountingSoftwareFormat)}
+              className="bg-transparent text-emerald-900 font-bold text-xs px-2.5 py-1.5 focus:outline-none cursor-pointer"
+            >
+              <option value="mf">MF賞与仕訳</option>
+              <option value="freee">freee賞与仕訳</option>
+              <option value="yayoi">弥生賞与仕訳</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleExportBonusJournalCsv}
+              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl transition flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>仕訳CSV</span>
+            </button>
+          </div>
         </div>
       </div>
 

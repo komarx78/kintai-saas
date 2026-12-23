@@ -106,17 +106,19 @@ export const UserPayslipView: React.FC<UserPayslipViewProps> = ({ userId, userNa
         // 👤 本人プロファイル（入退社労務・給与マスタ SSOT）の取得
         if (userId) {
           try {
-            const { data: obData } = await supabase
+            let obQuery = supabase
               .from('employee_onboarding_profiles')
               .select('*')
-              .eq('user_id', userId)
-              .maybeSingle();
+              .eq('user_id', userId);
+            if (tenantId) obQuery = obQuery.eq('tenant_id', tenantId);
+            const { data: obData } = await obQuery.maybeSingle();
 
-            const { data: pyData } = await supabase
+            let pyQuery = supabase
               .from('employee_payroll_profiles')
               .select('*')
-              .eq('user_id', userId)
-              .maybeSingle();
+              .eq('user_id', userId);
+            if (tenantId) pyQuery = pyQuery.eq('tenant_id', tenantId);
+            const { data: pyData } = await pyQuery.maybeSingle();
 
             const { data: uData } = await supabase
               .from('users')
@@ -162,15 +164,16 @@ export const UserPayslipView: React.FC<UserPayslipViewProps> = ({ userId, userNa
 
         let combined: any[] = [];
 
-        // 1. Supabaseから確定公開済みの明細を取得
+        // 1. Supabaseから確定公開済みの明細を取得（テナント分離厳守）
         if (userId) {
           try {
-            const { data } = await supabase
+            let slipQuery = supabase
               .from('payslips')
               .select('*')
               .eq('user_id', userId)
-              .eq('status', 'published')
-              .order('year_month', { ascending: false });
+              .eq('status', 'published');
+            if (tenantId) slipQuery = slipQuery.eq('tenant_id', tenantId);
+            const { data } = await slipQuery.order('year_month', { ascending: false });
 
             if (data && data.length > 0) {
               combined = [...data];
@@ -208,7 +211,7 @@ export const UserPayslipView: React.FC<UserPayslipViewProps> = ({ userId, userNa
               const isMine = (userId && p.user_id === userId) ||
                 (userName && p.employee_name && p.employee_name.replace(/\s+/g, '') === userName.replace(/\s+/g, '')) ||
                 (userName && p.user?.name && p.user.name.replace(/\s+/g, '') === userName.replace(/\s+/g, ''));
-              const isPublished = p.status === 'published' || p.status === undefined;
+              const isPublished = p.status === 'published';
               return isMine && isPublished;
             });
 

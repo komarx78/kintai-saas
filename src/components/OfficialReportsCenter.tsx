@@ -2117,6 +2117,19 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
                 empPayslips.forEach(p => mergedPayslipsMap.set(p.year_month, p));
 
                 if (tenantId) {
+                  try {
+                    const rawMf = localStorage.getItem(`mf_payslips_${tenantId}`);
+                    if (rawMf) {
+                      const mfList = JSON.parse(rawMf);
+                      if (Array.isArray(mfList)) {
+                        mfList.forEach((p: any) => {
+                          if (p.user_id === targetEmp?.id && String(p.year_month || '').startsWith(`${selectedYear}-`) && !mergedPayslipsMap.has(p.year_month)) {
+                            mergedPayslipsMap.set(p.year_month, p);
+                          }
+                        });
+                      }
+                    }
+                  } catch (_) {}
                   for (let m = 1; m <= 12; m++) {
                     const ym = `${selectedYear}-${String(m).padStart(2, '0')}`;
                     if (!mergedPayslipsMap.has(ym)) {
@@ -2136,39 +2149,51 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
 
                 const targetPayslipList = Array.from(mergedPayslipsMap.values());
 
-                // 🛡️ 実DBおよび確定賞与キャンペーン（BonusCampaign）からの対象年度確定賞与レコード抽出（SSOT原則・憲法14条）
+                // 🛡️ 実DB（tenants.work_calendar_settings.bonus_campaigns）＋LocalStorageマージからの対象年度確定賞与抽出
                 let targetYearBonuses: any[] = [];
                 try {
+                  const campMap = new Map<string, any>();
+                  const dbCamps = tenantInfo?.work_calendar_settings?.bonus_campaigns;
+                  if (Array.isArray(dbCamps)) {
+                    dbCamps.forEach((c: any) => { if (c?.id) campMap.set(c.id, c); });
+                  }
                   const mfRaw = localStorage.getItem(`mf_bonus_campaigns_${tenantId}`);
                   if (mfRaw) {
-                    const camps = JSON.parse(mfRaw);
-                    if (Array.isArray(camps)) {
-                      camps.forEach((camp: any) => {
-                        const payDate = camp.payment_date || camp.created_at || '';
-                        if (payDate.startsWith(`${selectedYear}-`)) {
-                          const items = Array.isArray(camp.items) ? camp.items : Array.isArray(camp.records) ? camp.records : [];
-                          const r = items.find((rec: any) => 
-                            (rec.user_id && rec.user_id === targetEmp?.id) ||
-                            (rec.employee_id && rec.employee_id === targetEmp?.id)
-                          );
-                          if (r) {
-                            const gross = Number(r.bonus_gross || r.gross_bonus || r.bonus_amount || r.currency_amount || 0);
-                            if (gross > 0) {
-                              targetYearBonuses.push({
-                                ...r,
-                                bonus_gross: gross,
-                                social_insurance_total: Number(r.social_insurance_total || r.total_social_insurance || (
-                                  (r.health_insurance || 0) + (r.nursing_insurance || 0) +
-                                  (r.welfare_pension || r.pension_insurance || 0) + (r.employment_insurance || 0)
-                                )),
-                                income_tax: Number(r.income_tax || r.withholding_tax || 0)
-                              });
-                            }
-                          }
+                    const localCamps = JSON.parse(mfRaw);
+                    if (Array.isArray(localCamps)) {
+                      localCamps.forEach((c: any) => {
+                        if (!c?.id) return;
+                        const ex = campMap.get(c.id);
+                        if (!ex || (c.updated_at && (!ex.updated_at || c.updated_at >= ex.updated_at))) {
+                          campMap.set(c.id, c);
                         }
                       });
                     }
                   }
+                  Array.from(campMap.values()).forEach((camp: any) => {
+                    const payDate = camp.payment_date || camp.created_at || '';
+                    if (payDate.startsWith(`${selectedYear}-`)) {
+                      const items = Array.isArray(camp.items) ? camp.items : Array.isArray(camp.records) ? camp.records : [];
+                      const r = items.find((rec: any) => 
+                        (rec.user_id && rec.user_id === targetEmp?.id) ||
+                        (rec.employee_id && rec.employee_id === targetEmp?.id)
+                      );
+                      if (r) {
+                        const gross = Number(r.bonus_gross || r.gross_bonus || r.bonus_amount || r.currency_amount || 0);
+                        if (gross > 0) {
+                          targetYearBonuses.push({
+                            ...r,
+                            bonus_gross: gross,
+                            social_insurance_total: Number(r.social_insurance_total || r.total_social_insurance || (
+                              (r.health_insurance || 0) + (r.nursing_insurance || 0) +
+                              (r.welfare_pension || r.pension_insurance || 0) + (r.employment_insurance || 0)
+                            )),
+                            income_tax: Number(r.income_tax || r.withholding_tax || 0)
+                          });
+                        }
+                      }
+                    }
+                  });
                 } catch (_) {}
 
                 const hasConfirmedData = targetPayslipList.length > 0 || targetYearBonuses.length > 0;
@@ -2357,20 +2382,61 @@ export const OfficialReportsCenter: React.FC<OfficialReportsCenterProps> = ({ te
         />
       )}
 
-      {/* 📊 月次支給控除一覧表・源泉納付書集計・算定基礎届モーダル */}
-      {extraStatutoryDoc && (
-        <PayrollStatutoryExtraModal
-          docType={extraStatutoryDoc}
-          year={selectedYear}
-          month={selectedMonth}
-          companyName={companyInfo.name || '自社'}
-          users={employees}
-          allPayslips={dbPayslips}
-          allBonuses={[]}
-          profilesMap={payrollProfiles}
-          onClose={() => setExtraStatutoryDoc(null)}
-        />
-      )}
+      {/* 📊 月次支給控除一覧表・源泉納付書集計・算定基礎届モーダル（確定賞与データも完全合算） */}
+      {extraStatutoryDoc && (() => {
+        const flatBonuses: any[] = [];
+        try {
+          const campMap = new Map<string, any>();
+          const dbCamps = tenantInfo?.work_calendar_settings?.bonus_campaigns;
+          if (Array.isArray(dbCamps)) {
+            dbCamps.forEach((c: any) => { if (c?.id) campMap.set(c.id, c); });
+          }
+          const mfRaw = localStorage.getItem(`mf_bonus_campaigns_${tenantId}`);
+          if (mfRaw) {
+            const localCamps = JSON.parse(mfRaw);
+            if (Array.isArray(localCamps)) {
+              localCamps.forEach((c: any) => {
+                if (!c?.id) return;
+                const ex = campMap.get(c.id);
+                if (!ex || (c.updated_at && (!ex.updated_at || c.updated_at >= ex.updated_at))) {
+                  campMap.set(c.id, c);
+                }
+              });
+            }
+          }
+          Array.from(campMap.values()).forEach((camp: any) => {
+            const payDate = camp.payment_date || '';
+            if (payDate.startsWith(`${selectedYear}-`)) {
+              const recs = Array.isArray(camp.records) ? camp.records : Array.isArray(camp.items) ? camp.items : [];
+              recs.forEach((r: any) => {
+                const gross = Number(r.bonus_gross || r.bonus_amount || r.gross_amount || 0);
+                if (gross > 0) {
+                  flatBonuses.push({
+                    ...r,
+                    payment_date: payDate,
+                    bonus_gross: gross,
+                    income_tax: Number(r.income_tax || 0)
+                  });
+                }
+              });
+            }
+          });
+        } catch (_) {}
+
+        return (
+          <PayrollStatutoryExtraModal
+            docType={extraStatutoryDoc}
+            year={selectedYear}
+            month={selectedMonth}
+            companyName={companyInfo.name || '自社'}
+            users={employees}
+            allPayslips={dbPayslips}
+            allBonuses={flatBonuses}
+            profilesMap={payrollProfiles}
+            onClose={() => setExtraStatutoryDoc(null)}
+          />
+        );
+      })()}
 
     </div>
   );

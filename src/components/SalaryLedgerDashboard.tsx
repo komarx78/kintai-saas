@@ -130,8 +130,19 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
 
   // 一括シミュレーション用State
   const [simAmount, setSimAmount] = useState<number>(5000);
+  const [simHourlyAmount, setSimHourlyAmount] = useState<number>(50);
   const [simPercent, setSimPercent] = useState<number>(3.0);
   const [simTargetDept, setSimTargetDept] = useState<string>('ALL');
+
+  // 🕒 時給制判定 ＆ 主単価（月給/日給＝base_salary、時給＝hourly_wage）解決ヘルパー
+  const isEmpHourly = (p?: EmployeePayrollProfile, u?: any): boolean => {
+    if (p?.salary_type === 'hourly') return true;
+    if (p?.salary_type === 'monthly' || p?.salary_type === 'daily') return false;
+    return u?.employment_type === 'part-time';
+  };
+  const getEmpPrimaryWage = (p?: EmployeePayrollProfile, u?: any): number => {
+    return isEmpHourly(p, u) ? (p?.hourly_wage || 0) : (p?.base_salary || 0);
+  };
 
   // 1. データ取得
   const fetchData = async () => {
@@ -318,17 +329,17 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
 
       setCompanySettings(compInfo);
 
-      // エクセル風バッチ編集ステートの初期化
+      // エクセル風バッチ編集ステートの初期化（時給スタッフは hourly_wage を基準に展開）
       const initialBatch: Record<string, BatchEditItem> = {};
       activeUsers.filter(u => !u.is_retired).forEach(u => {
         const p = profilesMap[u.id];
-        const base = p?.base_salary || 0;
+        const base = getEmpPrimaryWage(p, u);
         initialBatch[u.id] = {
           userId: u.id,
           name: u.name,
           department: u.department || '-',
           role: u.role || '一般',
-          employmentType: u.employment_type === 'part-time' ? 'パート' : '正社員',
+          employmentType: isEmpHourly(p, u) ? 'パート(時給)' : (p?.salary_type === 'daily' ? '日給' : '正社員'),
           currentBase: base,
           newBase: base,
           positionAllowance: p?.position_allowance || 0,
@@ -426,8 +437,12 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
 
       const b = batchData[e.id];
       const p = payrollProfiles[e.id];
-      const prevBase = b ? b.currentBase : (p?.base_salary || 0);
-      const newBase = b ? b.newBase : prevBase;
+      const isH = isEmpHourly(p, e);
+      // 人件費月額インパクト計算では、時給制は月平均120h換算または時間単価×100h概算ではなく誤解なきよう時給差×月所定(例:100h)ではなく月給社員はそのまま、時給社員は1日所定×月16日相当(100h)で月額換算
+      const rawPrevBase = b ? b.currentBase : getEmpPrimaryWage(p, e);
+      const rawNewBase = b ? b.newBase : rawPrevBase;
+      const prevBase = isH ? rawPrevBase * 100 : rawPrevBase;
+      const newBase = isH ? rawNewBase * 100 : rawNewBase;
       const prevAllowances = (p?.position_allowance || 0) + (p?.qualification_allowance || 0) + 
                              (p?.housing_allowance || 0) + (p?.commuting_allowance || 0) + 
                              (p?.family_allowance || 0) + (p?.special_allowance || 0);
@@ -478,13 +493,15 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
     });
   };
 
-  // ⚡ シミュレーション：定額昇給一括適用（例: 全員/特定部署に +¥5,000）
+  // ⚡ シミュレーション：定額昇給一括適用（月給社員のみ対象：例 +¥5,000）
   const handleApplyFixedAmount = () => {
     if (simAmount === 0) return;
     setBatchData(prev => {
       const next = { ...prev };
       Object.keys(next).forEach(uid => {
         const item = next[uid];
+        const empObj = employees.find(e => e.id === uid);
+        if (isEmpHourly(payrollProfiles[uid], empObj)) return; // 時給スタッフは下の時給改定で適用
         if (simTargetDept === 'ALL' || item.department === simTargetDept) {
           const newBase = Math.max(0, item.currentBase + simAmount);
           next[uid] = {
@@ -492,7 +509,31 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
             newBase,
             isModified: newBase !== item.currentBase,
             revisionType: simAmount >= 0 ? 'regular' : 'other',
-            reasonNote: item.reasonNote || `一括改定（${simAmount >= 0 ? '+' : ''}¥${simAmount.toLocaleString()}）`
+            reasonNote: item.reasonNote || `月給一括改定（${simAmount >= 0 ? '+' : ''}¥${simAmount.toLocaleString()}）`
+          };
+        }
+      });
+      return next;
+    });
+  };
+
+  // ⚡ シミュレーション：パート・アルバイト時給一括アップ（最低賃金改定対応：例 +¥50/h）
+  const handleApplyFixedHourlyAmount = () => {
+    if (simHourlyAmount === 0) return;
+    setBatchData(prev => {
+      const next = { ...prev };
+      Object.keys(next).forEach(uid => {
+        const item = next[uid];
+        const empObj = employees.find(e => e.id === uid);
+        if (!isEmpHourly(payrollProfiles[uid], empObj)) return;
+        if (simTargetDept === 'ALL' || item.department === simTargetDept) {
+          const newBase = Math.max(0, item.currentBase + simHourlyAmount);
+          next[uid] = {
+            ...item,
+            newBase,
+            isModified: newBase !== item.currentBase,
+            revisionType: 'base_up',
+            reasonNote: item.reasonNote || `時給改定（${simHourlyAmount >= 0 ? '+' : ''}¥${simHourlyAmount.toLocaleString()}/h）`
           };
         }
       });
@@ -529,13 +570,13 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
     const initialBatch: Record<string, BatchEditItem> = {};
     employees.filter(u => !u.is_retired).forEach(u => {
       const p = payrollProfiles[u.id];
-      const base = p?.base_salary || 0;
+      const base = getEmpPrimaryWage(p, u);
       initialBatch[u.id] = {
         userId: u.id,
         name: u.name,
         department: u.department || '-',
         role: u.role || '一般',
-        employmentType: u.employment_type === 'part-time' ? 'パート' : '正社員',
+        employmentType: isEmpHourly(p, u) ? 'パート(時給)' : (p?.salary_type === 'daily' ? '日給' : '正社員'),
         currentBase: base,
         newBase: base,
         positionAllowance: p?.position_allowance || 0,
@@ -643,24 +684,26 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
           await addOrUpdateRevisionContract(tenantId, contractDoc);
         }
 
+        const empObj = employees.find(e => e.id === item.userId);
+        const isH = isEmpHourly(p, empObj);
         const updatedProf: EmployeePayrollProfile = {
           ...(p || {}),
           user_id: item.userId,
           tenant_id: tenantId,
-          salary_type: p?.salary_type || 'monthly',
-          hourly_wage: p?.hourly_wage || 0,
+          salary_type: isH ? 'hourly' : (p?.salary_type || 'monthly'),
+          hourly_wage: isH ? item.newBase : (p?.hourly_wage || 0),
           fixed_overtime_hours: p?.fixed_overtime_hours || 0,
           fixed_overtime_allowance: p?.fixed_overtime_allowance || 0,
           dependents_count: p?.dependents_count || 0,
-          health_insurance_enabled: p?.health_insurance_enabled ?? true,
+          health_insurance_enabled: p?.health_insurance_enabled ?? !isH,
           health_standard_monthly_remuneration: p?.health_standard_monthly_remuneration ?? null,
-          pension_insurance_enabled: p?.pension_insurance_enabled ?? true,
+          pension_insurance_enabled: p?.pension_insurance_enabled ?? !isH,
           pension_standard_monthly_remuneration: p?.pension_standard_monthly_remuneration ?? null,
           employment_insurance_enabled: p?.employment_insurance_enabled ?? true,
           resident_tax_monthly: p?.resident_tax_monthly || 0,
           tax_bracket: p?.tax_bracket || 'kou',
           commuting_taxable: p?.commuting_taxable ?? false,
-          base_salary: item.newBase,
+          base_salary: isH ? (p?.base_salary || 0) : item.newBase,
           position_allowance: item.positionAllowance,
           qualification_allowance: item.qualificationAllowance,
           housing_allowance: item.housingAllowance,
@@ -670,12 +713,14 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
         };
         updatedProfilesMap[item.userId] = updatedProf;
 
-        // DB Upsert (給与プロファイル ＆ 大元労務マスタの完全同期)
+        // DB Upsert (給与プロファイル ＆ 大元労務マスタ ＆ シフト時給マスタの完全同期)
         try {
           const { special_allowance, ...cleanDbProf } = updatedProf;
           await supabase.from('employee_payroll_profiles').upsert(cleanDbProf, { onConflict: 'tenant_id,user_id' });
           await supabase.from('employee_onboarding_profiles').update({
-            base_salary: item.newBase,
+            salary_type: updatedProf.salary_type,
+            base_salary: updatedProf.base_salary,
+            hourly_wage: updatedProf.hourly_wage,
             position_allowance: item.positionAllowance,
             qualification_allowance: item.qualificationAllowance,
             housing_allowance: item.housingAllowance,
@@ -683,6 +728,9 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
             family_allowance: item.familyAllowance,
             updated_at: new Date().toISOString()
           }).eq('tenant_id', tenantId).eq('user_id', item.userId);
+          if (isH && item.newBase > 0) {
+            await supabase.from('shift_employee_settings').update({ base_wage: item.newBase }).eq('tenant_id', tenantId).eq('user_id', item.userId);
+          }
         } catch (e) {
           console.warn('Batch DB upsert notice:', e);
         }
@@ -734,7 +782,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
     if (!target) return;
     setFormUserId(target.id);
     const p = payrollProfiles[target.id];
-    const currentBase = p?.base_salary || 0;
+    const currentBase = getEmpPrimaryWage(p, target);
     setFormNewBaseSalary(currentBase);
     setFormPositionAllowance(p?.position_allowance || 0);
     setFormQualificationAllowance(p?.qualification_allowance || 0);
@@ -760,7 +808,8 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
     try {
       const targetUser = employees.find(e => e.id === formUserId);
       const p = payrollProfiles[formUserId];
-      const currentBase = p?.base_salary || 0;
+      const isH = isEmpHourly(p, targetUser);
+      const currentBase = getEmpPrimaryWage(p, targetUser);
       const prevAllowances = (p?.position_allowance || 0) + (p?.qualification_allowance || 0) + 
                              (p?.housing_allowance || 0) + (p?.commuting_allowance || 0) + 
                              (p?.family_allowance || 0) + (p?.special_allowance || 0);
@@ -820,20 +869,20 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
         ...(p || {}),
         user_id: formUserId,
         tenant_id: tenantId,
-        salary_type: p?.salary_type || 'monthly',
-        hourly_wage: p?.hourly_wage || 0,
+        salary_type: isH ? 'hourly' : (p?.salary_type || 'monthly'),
+        hourly_wage: isH ? formNewBaseSalary : (p?.hourly_wage || 0),
         fixed_overtime_hours: p?.fixed_overtime_hours || 0,
         fixed_overtime_allowance: p?.fixed_overtime_allowance || 0,
         dependents_count: p?.dependents_count || 0,
-        health_insurance_enabled: p?.health_insurance_enabled ?? true,
+        health_insurance_enabled: p?.health_insurance_enabled ?? !isH,
         health_standard_monthly_remuneration: p?.health_standard_monthly_remuneration ?? null,
-        pension_insurance_enabled: p?.pension_insurance_enabled ?? true,
+        pension_insurance_enabled: p?.pension_insurance_enabled ?? !isH,
         pension_standard_monthly_remuneration: p?.pension_standard_monthly_remuneration ?? null,
         employment_insurance_enabled: p?.employment_insurance_enabled ?? true,
         resident_tax_monthly: p?.resident_tax_monthly || 0,
         tax_bracket: p?.tax_bracket || 'kou',
         commuting_taxable: p?.commuting_taxable ?? false,
-        base_salary: formNewBaseSalary,
+        base_salary: isH ? (p?.base_salary || 0) : formNewBaseSalary,
         position_allowance: formPositionAllowance,
         qualification_allowance: formQualificationAllowance,
         housing_allowance: formHousingAllowance,
@@ -846,7 +895,9 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
         const { special_allowance, ...cleanDbProfile } = updatedProfile;
         await supabase.from('employee_payroll_profiles').upsert(cleanDbProfile, { onConflict: 'tenant_id,user_id' });
         await supabase.from('employee_onboarding_profiles').update({
-          base_salary: formNewBaseSalary,
+          salary_type: updatedProfile.salary_type,
+          base_salary: updatedProfile.base_salary,
+          hourly_wage: updatedProfile.hourly_wage,
           position_allowance: formPositionAllowance,
           qualification_allowance: formQualificationAllowance,
           housing_allowance: formHousingAllowance,
@@ -854,6 +905,9 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
           family_allowance: formFamilyAllowance,
           updated_at: new Date().toISOString()
         }).eq('tenant_id', tenantId).eq('user_id', formUserId);
+        if (isH && formNewBaseSalary > 0) {
+          await supabase.from('shift_employee_settings').update({ base_wage: formNewBaseSalary }).eq('tenant_id', tenantId).eq('user_id', formUserId);
+        }
       } catch (e) {}
 
       const updatedProfiles = { ...payrollProfiles, [formUserId]: updatedProfile };
@@ -990,30 +1044,33 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
       // 3. 直近の改定を取り消した場合は、大元給与マスタを「改定前（previous）」に自動巻き戻し！
       if (isLatest) {
         const p = payrollProfiles[rev.user_id];
+        const targetEmp = employees.find(e => e.id === rev.user_id);
+        const isH = isEmpHourly(p, targetEmp);
         const rolledBackProfile: EmployeePayrollProfile = {
           ...(p || {}),
           user_id: rev.user_id,
           tenant_id: tenantId,
-          salary_type: p?.salary_type || 'monthly',
-          hourly_wage: p?.hourly_wage || 0,
+          salary_type: isH ? 'hourly' : (p?.salary_type || 'monthly'),
+          hourly_wage: isH ? rev.previous_base_salary : (p?.hourly_wage || 0),
           fixed_overtime_hours: p?.fixed_overtime_hours || 0,
           fixed_overtime_allowance: p?.fixed_overtime_allowance || 0,
           dependents_count: p?.dependents_count || 0,
-          health_insurance_enabled: p?.health_insurance_enabled ?? true,
+          health_insurance_enabled: p?.health_insurance_enabled ?? !isH,
           health_standard_monthly_remuneration: p?.health_standard_monthly_remuneration ?? null,
-          pension_insurance_enabled: p?.pension_insurance_enabled ?? true,
+          pension_insurance_enabled: p?.pension_insurance_enabled ?? !isH,
           pension_standard_monthly_remuneration: p?.pension_standard_monthly_remuneration ?? null,
           employment_insurance_enabled: p?.employment_insurance_enabled ?? true,
           resident_tax_monthly: p?.resident_tax_monthly || 0,
           tax_bracket: p?.tax_bracket || 'kou',
           commuting_taxable: p?.commuting_taxable ?? false,
-          base_salary: rev.previous_base_salary
+          base_salary: isH ? (p?.base_salary || 0) : rev.previous_base_salary
         };
 
         try {
           await supabase.from('employee_payroll_profiles').upsert(rolledBackProfile, { onConflict: 'tenant_id,user_id' });
           await supabase.from('employee_onboarding_profiles').update({
-            base_salary: rev.previous_base_salary,
+            base_salary: rolledBackProfile.base_salary,
+            hourly_wage: rolledBackProfile.hourly_wage,
             updated_at: new Date().toISOString()
           }).eq('tenant_id', tenantId).eq('user_id', rev.user_id);
         } catch (e) {}
@@ -1372,17 +1429,23 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-xs">
-                {/* 1. 基本給 */}
+                {/* 1. 基本給 / 時給単価 */}
                 <tr className="hover:bg-slate-50/70 transition">
                   <td className="sticky left-0 z-10 bg-slate-50 py-3 px-4 font-bold text-slate-800 border-r border-slate-200 shadow-xs flex items-center gap-1.5">
                     <span className="w-2 h-2 rounded-full bg-blue-500" />
-                    基本給（月額）
+                    基本給 / 時給
                   </td>
                   {filteredEmployees.map(emp => {
-                    const base = payrollProfiles[emp.id]?.base_salary || 0;
+                    const p = payrollProfiles[emp.id];
+                    const isH = isEmpHourly(p, emp);
+                    const base = getEmpPrimaryWage(p, emp);
                     return (
                       <td key={emp.id} className="py-3 px-3 text-right font-mono font-black text-slate-900 text-sm border-r border-slate-100">
-                        ¥{base.toLocaleString()}
+                        {isH ? (
+                          <span className="text-amber-700">@¥{base.toLocaleString()}<span className="text-[10px] font-bold">/h</span></span>
+                        ) : (
+                          <span>¥{base.toLocaleString()}</span>
+                        )}
                       </td>
                     );
                   })}
@@ -1611,21 +1674,42 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
                 </select>
               </div>
 
-              {/* 定額昇給ボタン */}
+              {/* 定額昇給ボタン（月給社員） */}
               <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-emerald-300">
-                <span className="text-[11px] font-bold text-slate-600 pl-2">一律定額:</span>
+                <span className="text-[11px] font-bold text-slate-600 pl-2">👔月給＋定額:</span>
                 <input
                   type="number"
                   step="1000"
                   value={simAmount}
                   onChange={e => setSimAmount(Number(e.target.value))}
-                  className="w-24 p-1 text-right font-mono font-bold text-xs border border-slate-200 rounded-lg"
+                  className="w-22 p-1 text-right font-mono font-bold text-xs border border-slate-200 rounded-lg"
                 />
                 <span className="text-slate-500 font-bold pr-1">円</span>
                 <button
                   type="button"
                   onClick={handleApplyFixedAmount}
                   className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold text-xs transition cursor-pointer"
+                >
+                  反映
+                </button>
+              </div>
+
+              {/* パート時給一括アップ（最低賃金改定対応） */}
+              <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-amber-300">
+                <span className="text-[11px] font-bold text-amber-800 pl-2">🕒パート時給＋:</span>
+                <input
+                  type="number"
+                  step="10"
+                  value={simHourlyAmount}
+                  onChange={e => setSimHourlyAmount(Number(e.target.value))}
+                  className="w-16 p-1 text-right font-mono font-bold text-xs border border-amber-200 rounded-lg"
+                />
+                <span className="text-amber-700 font-bold pr-1">円/h</span>
+                <button
+                  type="button"
+                  onClick={handleApplyFixedHourlyAmount}
+                  className="px-2.5 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-bold text-xs transition cursor-pointer"
+                  title="最低賃金改定やパート時給アップを一括適用します"
                 >
                   反映
                 </button>
@@ -1881,7 +1965,8 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
               <tbody className="divide-y divide-slate-100">
                 {filteredEmployees.map(emp => {
                   const p = payrollProfiles[emp.id];
-                  const base = p?.base_salary || 0;
+                  const isH = isEmpHourly(p, emp);
+                  const base = getEmpPrimaryWage(p, emp);
                   const pos = p?.position_allowance || 0;
                   const qual = p?.qualification_allowance || 0;
                   const house = p?.housing_allowance || 0;
@@ -1889,7 +1974,7 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
                   const fam = p?.family_allowance || 0;
                   const oth = p?.special_allowance || 0;
                   const allowances = pos + qual + house + com + fam + oth;
-                  const total = base + allowances;
+                  const total = isH ? allowances : (base + allowances);
                   const latestRev = latestRevisionByUser[emp.id];
                   const empRevs = revisions.filter(r => r.user_id === emp.id);
 
@@ -1898,8 +1983,8 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
                       <td className="py-3.5 px-4">
                         <div className="font-bold text-slate-900 text-xs flex items-center gap-1.5">
                           {emp.name}
-                          <span className="text-[10px] font-normal px-1.5 py-0.5 bg-slate-100 text-slate-600 rounded">
-                            {emp.employment_type === 'part-time' ? 'パート' : '正社員'}
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${isH ? 'bg-amber-50 text-amber-700 border border-amber-200' : 'bg-slate-100 text-slate-600'}`}>
+                            {isH ? 'パート(時給)' : '正社員'}
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-400">{emp.email}</div>
@@ -1909,13 +1994,13 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
                         <div className="text-[11px] text-slate-400">{emp.role === 'admin' ? '管理者' : '一般'}</div>
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono font-bold text-slate-900">
-                        ¥{base.toLocaleString()}
+                        {isH ? <span className="text-amber-700">@¥{base.toLocaleString()}/h</span> : `¥${base.toLocaleString()}`}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono text-slate-600">
                         ¥{allowances.toLocaleString()}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono font-black text-emerald-700 text-sm">
-                        ¥{total.toLocaleString()}
+                        {isH ? <span className="text-xs text-slate-500 font-bold">時給×実績 + ¥{allowances.toLocaleString()}</span> : `¥${total.toLocaleString()}`}
                       </td>
                       <td className="py-3.5 px-4">
                         {latestRev ? (
@@ -2118,7 +2203,8 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
                   onChange={e => {
                     setFormUserId(e.target.value);
                     const p = payrollProfiles[e.target.value];
-                    const b = p?.base_salary || 0;
+                    const targetU = employees.find(x => x.id === e.target.value);
+                    const b = getEmpPrimaryWage(p, targetU);
                     setFormNewBaseSalary(b);
                     setFormPositionAllowance(p?.position_allowance || 0);
                     setFormQualificationAllowance(p?.qualification_allowance || 0);
@@ -2129,11 +2215,16 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
                   }}
                   className="w-full p-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
                 >
-                  {employees.filter(e => !e.is_retired).map(emp => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.name} ({emp.department || '所属なし'} / 現在基本給: ¥{(payrollProfiles[emp.id]?.base_salary || 0).toLocaleString()})
-                    </option>
-                  ))}
+                  {employees.filter(e => !e.is_retired).map(emp => {
+                    const p = payrollProfiles[emp.id];
+                    const isH = isEmpHourly(p, emp);
+                    const w = getEmpPrimaryWage(p, emp);
+                    return (
+                      <option key={emp.id} value={emp.id}>
+                        {emp.name} ({emp.department || '所属なし'} / 現在{isH ? '時給' : '基本給'}: ¥{w.toLocaleString()}{isH ? '/h' : ''})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -2187,45 +2278,51 @@ export const SalaryLedgerDashboard: React.FC<SalaryLedgerDashboardProps> = ({ te
                 </div>
               </label>
 
-              {/* 基本給改定 */}
-              <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-emerald-950">基本給（月額）の改定</span>
-                  <span className="text-[11px] font-mono text-slate-500">
-                    現在: ¥{(payrollProfiles[formUserId]?.base_salary || 0).toLocaleString()}
-                  </span>
-                </div>
+              {/* 基本給 / 時給改定 */}
+              {(() => {
+                const targetU = employees.find(x => x.id === formUserId);
+                const isH = isEmpHourly(payrollProfiles[formUserId], targetU);
+                const cBase = getEmpPrimaryWage(payrollProfiles[formUserId], targetU);
+                const diff = formNewBaseSalary - cBase;
+                const rate = cBase > 0 ? parseFloat(((diff / cBase) * 100).toFixed(2)) : 0;
+                return (
+                  <div className="bg-emerald-50/70 p-4 rounded-2xl border border-emerald-200 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-black text-emerald-950">
+                        {isH ? '🕒 時給単価（円/時間）の改定' : '基本給（月額）の改定'}
+                      </span>
+                      <span className="text-[11px] font-mono text-slate-500">
+                        現在: ¥{cBase.toLocaleString()}{isH ? '/h' : ''}
+                      </span>
+                    </div>
 
-                <div className="grid grid-cols-2 gap-3 items-center">
-                  <div>
-                    <label className="block text-[10px] font-bold text-slate-600 mb-1">新基本給 (円)</label>
-                    <input
-                      type="number"
-                      step="1000"
-                      value={formNewBaseSalary}
-                      onChange={e => setFormNewBaseSalary(Number(e.target.value))}
-                      className="w-full p-2.5 bg-white border border-emerald-400 rounded-xl text-sm font-mono font-black text-slate-900"
-                    />
-                  </div>
+                    <div className="grid grid-cols-2 gap-3 items-center">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-600 mb-1">
+                          {isH ? '新時給単価 (円/h)' : '新基本給 (円)'}
+                        </label>
+                        <input
+                          type="number"
+                          step={isH ? '10' : '1000'}
+                          value={formNewBaseSalary}
+                          onChange={e => setFormNewBaseSalary(Number(e.target.value))}
+                          className="w-full p-2.5 bg-white border border-emerald-400 rounded-xl text-sm font-mono font-black text-slate-900"
+                        />
+                      </div>
 
-                  {(() => {
-                    const cBase = payrollProfiles[formUserId]?.base_salary || 0;
-                    const diff = formNewBaseSalary - cBase;
-                    const rate = cBase > 0 ? parseFloat(((diff / cBase) * 100).toFixed(2)) : 0;
-                    return (
                       <div className="p-2.5 bg-white rounded-xl border border-emerald-200 space-y-0.5">
                         <span className="text-[10px] font-bold text-slate-500">昇給差額</span>
                         <p className="text-base font-black font-mono text-emerald-600">
-                          {diff >= 0 ? '+' : ''}¥{diff.toLocaleString()}
+                          {diff >= 0 ? '+' : ''}¥{diff.toLocaleString()}{isH ? '/h' : ''}
                         </p>
                         <span className="text-[10px] font-bold text-emerald-700">
                           上昇率: {diff >= 0 ? '+' : ''}{rate}%
                         </span>
                       </div>
-                    );
-                  })()}
-                </div>
-              </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 理由 ＆ 承認者 */}
               <div className="space-y-2">

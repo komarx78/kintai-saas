@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
+import { calculateNetEmploymentIncome } from '../lib/payrollEngine';
 import {
   FileText,
   Search,
@@ -10,7 +11,10 @@ import {
   Minimize2,
   ChevronLeft,
   ChevronRight,
-  CheckCircle2
+  CheckCircle2,
+  Calculator,
+  Save,
+  Sparkles
 } from 'lucide-react';
 
 interface EmployeeItem {
@@ -29,10 +33,11 @@ interface EmployeeItem {
   my_number?: string;
   gender?: string;
   base_salary: number;
-  hourly_wage: number;
-  salary_type: 'monthly' | 'hourly';
-  employment_type: 'full-time' | 'part-time' | 'contract';
+  hourly_wage?: number;
+  salary_type: 'monthly' | 'hourly' | 'daily';
+  employment_type?: 'full-time' | 'part-time' | 'contract' | string;
   dependents_count?: number;
+  has_spouse?: boolean;
   health_insurance_joined?: boolean;
   pension_insurance_joined?: boolean;
   employment_insurance_joined?: boolean;
@@ -58,11 +63,11 @@ interface WithholdingTaxLedgerViewerProps {
   isModalMode?: boolean;
 }
 
-// 和暦フォーマットヘルパー
-function formatToWareki(dateStr?: string): { gengo: string; year: number; month: number; day: number; str: string } {
-  if (!dateStr) return { gengo: '昭和', year: 54, month: 3, day: 18, str: '昭54年3月18日' };
+// 和暦フォーマットヘルパー（未登録時の架空生年月日捏造を完全撤廃）
+function formatToWareki(dateStr?: string): { gengo: string; year: number; month: number; day: number; str: string; hasValidDate: boolean } {
+  if (!dateStr) return { gengo: '', year: 0, month: 0, day: 0, str: '', hasValidDate: false };
   const d = new Date(dateStr);
-  if (isNaN(d.getTime())) return { gengo: '昭和', year: 54, month: 3, day: 18, str: '昭54年3月18日' };
+  if (isNaN(d.getTime())) return { gengo: '', year: 0, month: 0, day: 0, str: '', hasValidDate: false };
 
   const y = d.getFullYear();
   const m = d.getMonth() + 1;
@@ -91,18 +96,18 @@ function formatToWareki(dateStr?: string): { gengo: string; year: number; month:
     year: warekiYear,
     month: m,
     day,
-    str: `${gengo}${yearStr}年${m}月${day}日`
+    str: `${gengo}${yearStr}年${m}月${day}日`,
+    hasValidDate: true
   };
 }
 
-// 給与所得控除額の計算（国税庁公式税法計算テーブル）
-function calculateEmploymentIncomeDeduction(gross: number): number {
-  if (gross <= 1625000) return 550000;
-  if (gross <= 1800000) return Math.floor(gross * 0.4) - 100000;
-  if (gross <= 3600000) return Math.floor(gross * 0.3) + 80000;
-  if (gross <= 6600000) return Math.floor(gross * 0.2) + 440000;
-  if (gross <= 8500000) return Math.floor(gross * 0.1) + 1100000;
-  return 1950000;
+interface YearEndDeductionInputs {
+  decSocial: number; // ⑬ 申告による社会保険料（国民年金・国保等）
+  smallMutual: number; // ⑭ 小規模企業共済・iDeCo掛金
+  lifeInsurance: number; // ⑮ 生命保険料控除額
+  earthInsurance: number; // ⑯ 地震保険料控除額
+  spouseDeductionOverride?: number | null; // ⑰ 配偶者(特別)控除額（null時は has_spouse から自動38万）
+  housingDeduction: number; // ㉔ 住宅借入金等特別控除額（住宅ローン減税）
 }
 
 export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProps> = ({
@@ -119,9 +124,13 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
     initialEmployeeId && initialEmployeeId !== 'all' ? initialEmployeeId : (employees[0]?.id || '')
   );
 
-  // 🛡️ 実DB（payslipsテーブル）からの確定給与データ一括取得（SSOT原則・憲法14条）
+  // 🛡️ 実DB（payslips ＆ tenants賞与・年末調整控除データ）からの確定給与データ一括取得
   const [resolvedTenantId, setResolvedTenantId] = useState<string>(tenantId || '');
   const [dbPayslips, setDbPayslips] = useState<any[]>([]);
+  const [dbBonusCampaigns, setDbBonusCampaigns] = useState<any[]>([]);
+  const [yearEndMap, setYearEndMap] = useState<Record<string, YearEndDeductionInputs>>({});
+  const [isYearEndPanelOpen, setIsYearEndPanelOpen] = useState<boolean>(false);
+  const [isSavingYearEnd, setIsSavingYearEnd] = useState<boolean>(false);
 
   useEffect(() => {
     if (tenantId) {
@@ -155,24 +164,42 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
 
   useEffect(() => {
     if (!resolvedTenantId) return;
-    const fetchPayslips = async () => {
+    const fetchPayslipsAndBonuses = async () => {
       try {
         const startYM = `${selectedYear}-01`;
         const endYM = `${selectedYear}-12`;
-        const { data, error } = await supabase
-          .from('payslips')
-          .select('*')
-          .eq('tenant_id', resolvedTenantId)
-          .gte('year_month', startYM)
-          .lte('year_month', endYM);
-        if (!error && data) {
-          setDbPayslips(data);
+        const [slipRes, tenantRes] = await Promise.all([
+          supabase
+            .from('payslips')
+            .select('*')
+            .eq('tenant_id', resolvedTenantId)
+            .gte('year_month', startYM)
+            .lte('year_month', endYM),
+          supabase
+            .from('tenants')
+            .select('work_calendar_settings, payroll_common_settings')
+            .eq('id', resolvedTenantId)
+            .maybeSingle()
+        ]);
+        if (!slipRes.error && slipRes.data) {
+          setDbPayslips(slipRes.data);
         }
+        const tData = tenantRes.data;
+        if (Array.isArray(tData?.work_calendar_settings?.bonus_campaigns)) {
+          setDbBonusCampaigns(tData.work_calendar_settings.bonus_campaigns);
+        }
+        const dbYe = tData?.payroll_common_settings?.yearend_adjustments?.[String(selectedYear)];
+        let localYe: Record<string, YearEndDeductionInputs> = {};
+        try {
+          const rawYe = localStorage.getItem(`yearend_adj_${resolvedTenantId}_${selectedYear}`);
+          if (rawYe) localYe = JSON.parse(rawYe);
+        } catch (_) {}
+        setYearEndMap({ ...localYe, ...(dbYe || {}) });
       } catch (err) {
-        console.warn('WithholdingTaxLedger dbPayslips fetch error:', err);
+        console.warn('WithholdingTaxLedger fetch error:', err);
       }
     };
-    fetchPayslips();
+    fetchPayslipsAndBonuses();
   }, [resolvedTenantId, selectedYear]);
 
   const [departmentFilter, setDepartmentFilter] = useState<string>('ALL');
@@ -243,7 +270,7 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
   const monthlySalaryRows = useMemo(() => {
     if (!currentEmployee) return [];
 
-    const depCount = currentEmployee.dependents_count || 0;
+    const depCount = (currentEmployee.dependents_count || 0) + (currentEmployee.has_spouse ? 1 : 0);
 
     return Array.from({ length: 12 }, (_, i) => {
       const month = i + 1;
@@ -259,11 +286,20 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
       if (!actualPayslip) {
         try {
           if (resolvedTenantId) {
-            const raw = localStorage.getItem(`saved_payslips_${resolvedTenantId}_${targetYM}`);
-            if (raw) {
-              const list = JSON.parse(raw);
-              if (Array.isArray(list)) {
-                actualPayslip = list.find((p: any) => p.user_id === currentEmployee.id);
+            const rawMf = localStorage.getItem(`mf_payslips_${resolvedTenantId}`);
+            if (rawMf) {
+              const mfList = JSON.parse(rawMf);
+              if (Array.isArray(mfList)) {
+                actualPayslip = mfList.find((p: any) => p.user_id === currentEmployee.id && p.year_month === targetYM) || null;
+              }
+            }
+            if (!actualPayslip) {
+              const raw = localStorage.getItem(`saved_payslips_${resolvedTenantId}_${targetYM}`);
+              if (raw) {
+                const list = JSON.parse(raw);
+                if (Array.isArray(list)) {
+                  actualPayslip = list.find((p: any) => p.user_id === currentEmployee.id);
+                }
               }
             }
           }
@@ -345,25 +381,34 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
 
     let userBonuses: any[] = [];
     try {
+      const campMap = new Map<string, any>();
+      dbBonusCampaigns.forEach((c: any) => { if (c?.id) campMap.set(c.id, c); });
       const mfRaw = localStorage.getItem(`mf_bonus_campaigns_${resolvedTenantId}`);
       if (mfRaw) {
         const camps = JSON.parse(mfRaw);
         if (Array.isArray(camps)) {
-          camps.forEach((camp: any) => {
-            const payDate = camp.payment_date || camp.created_at || '';
-            if (payDate.startsWith(`${selectedYear}-`)) {
-              const r = (camp.records || []).find((rec: any) => rec.user_id === currentEmployee.id);
-              if (r && Number(r.bonus_gross || 0) > 0) {
-                userBonuses.push({
-                  campTitle: camp.title,
-                  payDate,
-                  record: r
-                });
-              }
+          camps.forEach((c: any) => {
+            if (!c?.id) return;
+            const ex = campMap.get(c.id);
+            if (!ex || (c.updated_at && (!ex.updated_at || c.updated_at >= ex.updated_at))) {
+              campMap.set(c.id, c);
             }
           });
         }
       }
+      Array.from(campMap.values()).forEach((camp: any) => {
+        const payDate = camp.payment_date || camp.created_at || '';
+        if (payDate.startsWith(`${selectedYear}-`)) {
+          const r = (camp.records || []).find((rec: any) => rec.user_id === currentEmployee.id);
+          if (r && Number(r.bonus_gross || 0) > 0) {
+            userBonuses.push({
+              campTitle: camp.title,
+              payDate,
+              record: r
+            });
+          }
+        }
+      });
     } catch (_) {}
 
     // 最大3行のテーブル枠（賞与は通常年1〜3回）
@@ -408,13 +453,13 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
         gross,
         social,
         afterSocial,
-        deps: `${currentEmployee.dependents_count || 0}`,
+        deps: `${(currentEmployee.dependents_count || 0) + (currentEmployee.has_spouse ? 1 : 0)}`,
         rate: taxRate > 0 ? `${taxRate.toFixed(1)}%` : '0%',
         tax,
         hasActual: true
       };
     });
-  }, [currentEmployee, resolvedTenantId, selectedYear]);
+  }, [currentEmployee, resolvedTenantId, selectedYear, dbBonusCampaigns]);
 
   // 賞与合計 ④〜⑥（実データからの自動集計）
   const bonusTotal = useMemo(() => {
@@ -432,24 +477,89 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
     );
   }, [bonusRows]);
 
-  // 年末調整計算
+  // 現在選択中従業員の年末調整控除申告額
+  const currentYearEndInput: YearEndDeductionInputs = useMemo(() => {
+    const saved = currentEmployee ? yearEndMap[currentEmployee.id] : undefined;
+    return {
+      decSocial: Number(saved?.decSocial || 0),
+      smallMutual: Number(saved?.smallMutual || 0),
+      lifeInsurance: Number(saved?.lifeInsurance || 0),
+      earthInsurance: Number(saved?.earthInsurance || 0),
+      spouseDeductionOverride: saved?.spouseDeductionOverride !== undefined ? saved.spouseDeductionOverride : null,
+      housingDeduction: Number(saved?.housingDeduction || 0)
+    };
+  }, [currentEmployee, yearEndMap]);
+
+  const updateCurrentYearEndField = (patch: Partial<YearEndDeductionInputs>) => {
+    if (!currentEmployee) return;
+    setYearEndMap(prev => ({
+      ...prev,
+      [currentEmployee.id]: {
+        ...currentYearEndInput,
+        ...patch
+      }
+    }));
+  };
+
+  // 💾 年末調整控除額を実DB（tenants.payroll_common_settings）へ永続化
+  const handleSaveYearEndInputs = async () => {
+    if (!resolvedTenantId || !currentEmployee) return;
+    setIsSavingYearEnd(true);
+    try {
+      const { data: tRow } = await supabase
+        .from('tenants')
+        .select('payroll_common_settings')
+        .eq('id', resolvedTenantId)
+        .maybeSingle();
+      const curCommon = (tRow?.payroll_common_settings && typeof tRow.payroll_common_settings === 'object')
+        ? tRow.payroll_common_settings
+        : {};
+      const curYeAll = (curCommon.yearend_adjustments && typeof curCommon.yearend_adjustments === 'object')
+        ? curCommon.yearend_adjustments
+        : {};
+      const updatedCommon = {
+        ...curCommon,
+        yearend_adjustments: {
+          ...curYeAll,
+          [String(selectedYear)]: yearEndMap
+        }
+      };
+      const { error } = await supabase
+        .from('tenants')
+        .update({ payroll_common_settings: updatedCommon })
+        .eq('id', resolvedTenantId);
+      if (error) throw error;
+      try {
+        localStorage.setItem(`yearend_adj_${resolvedTenantId}_${selectedYear}`, JSON.stringify(yearEndMap));
+      } catch (_) {}
+      alert(`💾 ${currentEmployee.name} 様の令和${reiwaYear}年分 年末調整控除額（保険料・iDeCo・住宅ローン等）を保存しました！`);
+    } catch (e: any) {
+      alert('年末調整データの保存に失敗しました: ' + (e?.message || ''));
+    } finally {
+      setIsSavingYearEnd(false);
+    }
+  };
+
+  // 年末調整計算（国税庁告示 4,000円端数整理特例 ＆ 保険料・配偶者・住宅ローン控除連動）
   const yearEndCalc = useMemo(() => {
     const totalGross = salaryTotal.gross + bonusTotal.gross; // ⑦ (① + ④)
-    const empDeduction = calculateEmploymentIncomeDeduction(totalGross);
-    const afterDeduction = Math.max(0, totalGross - empDeduction); // ⑨
-    const adjDeduction = 0; // ⑩
-    const afterAdj = afterDeduction - adjDeduction; // ⑪
+    const afterDeduction = totalGross > 0 ? calculateNetEmploymentIncome(totalGross) : 0; // ⑨
+    const adjDeduction = 0; // ⑩ 所得金額調整控除
+    const afterAdj = Math.max(0, afterDeduction - adjDeduction); // ⑪
 
-    const totalSocial = salaryTotal.social + bonusTotal.social; // ⑫
-    const decSocial = 0; // ⑬
-    const smallMutual = 0; // ⑭
-    const lifeInsurance = 0; // ⑮
-    const earthInsurance = 0; // ⑯
-    const spouseDeduction = 0; // ⑰
+    const totalSocial = salaryTotal.social + bonusTotal.social; // ⑫ 給与等からの控除分
+    const decSocial = Math.max(0, currentYearEndInput.decSocial); // ⑬ 申告による社会保険料
+    const smallMutual = Math.max(0, currentYearEndInput.smallMutual); // ⑭ 小規模企業共済等掛金(iDeCo等)
+    const lifeInsurance = Math.min(120000, Math.max(0, currentYearEndInput.lifeInsurance)); // ⑮ 生命保険料控除(上限12万)
+    const earthInsurance = Math.min(50000, Math.max(0, currentYearEndInput.earthInsurance)); // ⑯ 地震保険料控除(上限5万)
+    const autoSpouse = (totalGross > 0 && currentEmployee?.has_spouse && afterAdj <= 9000000) ? 380000 : 0;
+    const spouseDeduction = currentYearEndInput.spouseDeductionOverride !== null && currentYearEndInput.spouseDeductionOverride !== undefined
+      ? Math.min(380000, Math.max(0, Number(currentYearEndInput.spouseDeductionOverride)))
+      : autoSpouse; // ⑰ 配偶者(特別)控除額
     const specialDep = 0; // ⑱
     const depDeduction = (currentEmployee?.dependents_count || 0) * 380000; // ⑲
-    // ⑳ 基礎控除（所得税法第86条: 令和2年税制改正・合計所得2400万円超の逓減・2500万円超ゼロ判定）
-    let basicDeduction = 480000;
+    // ⑳ 基礎控除（所得税法第86条: 合計所得2400万円超の逓減・2500万円超ゼロ判定、収入0円のときは0）
+    let basicDeduction = totalGross > 0 ? 480000 : 0;
     if (afterAdj > 25000000) {
       basicDeduction = 0;
     } else if (afterAdj > 24500000) {
@@ -480,11 +590,11 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
       calculatedTax = Math.floor(taxableGross * 0.45) - 4796000;
     }
 
-    const housingDeduction = 0; // ㉔
+    const housingDeduction = Math.max(0, currentYearEndInput.housingDeduction); // ㉔ 住宅借入金等特別控除
     const yearTaxable = Math.max(0, calculatedTax - housingDeduction); // ㉕
-    const annualTax = Math.floor((yearTaxable * 1.021) / 100) * 100; // ㉖ (100円未満切捨)
+    const annualTax = totalGross > 0 ? Math.floor((yearTaxable * 1.021) / 100) * 100 : 0; // ㉖ 年調年税額(100円未満切捨)
 
-    // 過不足額 ㉗
+    // 過不足額 ㉗ (プラスなら超過＝還付、マイナスなら不足＝追加徴収)
     const paidTaxTotal = salaryTotal.netTax + bonusTotal.tax;
     const diff = paidTaxTotal - annualTax;
 
@@ -511,7 +621,85 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
       paidTaxTotal,
       diff
     };
-  }, [salaryTotal, bonusTotal, currentEmployee]);
+  }, [salaryTotal, bonusTotal, currentEmployee, currentYearEndInput]);
+
+  // ⚡ 12月分給与明細へ年末調整の還付額（または不足徴収額）をワンクリック反映
+  const handleApplyYearEndToDecPayslip = async () => {
+    if (!resolvedTenantId || !currentEmployee) return;
+    const decYM = `${selectedYear}-12`;
+    const decSlip = dbPayslips.find(p => p.user_id === currentEmployee.id && p.year_month === decYM);
+    if (!decSlip) {
+      alert(`${selectedYear}年12月度（${decYM}）の給与明細がまだ作成されていません。\n先に「給与計算・明細発行」で12月度の試算を作成してから押してください。`);
+      return;
+    }
+    if (yearEndCalc.diff === 0) {
+      alert('現在の年末調整過不足税額は ±0円 のため精算の必要はありません。');
+      return;
+    }
+    const isRefund = yearEndCalc.diff > 0;
+    const label = isRefund
+      ? `還付金 +¥${yearEndCalc.diff.toLocaleString()}（手取りに加算）`
+      : `不足徴収 -¥${Math.abs(yearEndCalc.diff).toLocaleString()}（所得税に上乗せ）`;
+
+    if (!window.confirm(`【${currentEmployee.name} 様】令和${reiwaYear}年分 年末調整精算\n\n・年間徴収済所得税: ¥${yearEndCalc.paidTaxTotal.toLocaleString()}\n・確定年調年税額: ¥${yearEndCalc.annualTax.toLocaleString()}\n・精算額: ${label}\n\n${decYM}度の給与明細にこの年末調整精算額を反映して保存しますか？`)) {
+      return;
+    }
+
+    setIsSavingYearEnd(true);
+    try {
+      await handleSaveYearEndInputs();
+      const origDecTax = Number(decSlip.income_tax || 0);
+      // 12月以外の1〜11月＋賞与で徴収済みの税額を基準にすれば何度押しても二重反映されない冪等計算になる！
+      const janToNovPlusBonusTax = monthlySalaryRows
+        .filter(r => r.month <= 11)
+        .reduce((s, r) => s + r.netTax, 0) + bonusTotal.tax;
+      // 12月で最終的に徴収（またはマイナス還付）すべき所得税額 = 年調年税額 - (1〜11月+賞与の徴収済税額)
+      const adjustedDecIncomeTax = yearEndCalc.annualTax - janToNovPlusBonusTax;
+      const netRefundOrCollect = origDecTax - adjustedDecIncomeTax;
+
+      const newTotalDeductions =
+        Number(decSlip.health_insurance || 0) +
+        Number(decSlip.nursing_insurance || 0) +
+        Number(decSlip.pension_insurance || 0) +
+        Number(decSlip.employment_insurance || 0) +
+        adjustedDecIncomeTax +
+        Number(decSlip.resident_tax || 0) +
+        Number(decSlip.other_deductions || 0);
+      const newNetSalary = Math.max(0, Number(decSlip.total_earnings || 0) - newTotalDeductions);
+      const cleanOldNote = String(decSlip.note || '').replace(/【年末調整精算済[^】]*】/g, '').trim();
+      const yeTag = netRefundOrCollect >= 0
+        ? `【年末調整精算済：還付 ¥${netRefundOrCollect.toLocaleString()}】`
+        : `【年末調整精算済：追加徴収 ¥${Math.abs(netRefundOrCollect).toLocaleString()}】`;
+      const newNote = `${yeTag} ${cleanOldNote}`.trim();
+
+      const { error } = await supabase
+        .from('payslips')
+        .update({
+          income_tax: adjustedDecIncomeTax,
+          total_deductions: newTotalDeductions,
+          net_salary: newNetSalary,
+          note: newNote,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', decSlip.id)
+        .eq('tenant_id', resolvedTenantId);
+      if (error) throw error;
+
+      setDbPayslips(prev => prev.map(p => p.id === decSlip.id ? {
+        ...p,
+        income_tax: adjustedDecIncomeTax,
+        total_deductions: newTotalDeductions,
+        net_salary: newNetSalary,
+        note: newNote
+      } : p));
+
+      alert(`🎉 ${decYM}度の給与明細へ年末調整精算（12月所得税枠: ¥${adjustedDecIncomeTax.toLocaleString()} ➔ 新手取り額: ¥${newNetSalary.toLocaleString()}）を反映しました！`);
+    } catch (err: any) {
+      alert('12月給与明細への反映に失敗しました: ' + (err?.message || ''));
+    } finally {
+      setIsSavingYearEnd(false);
+    }
+  };
 
   // CSVダウンロード（RFC 4180準拠エスケープ ＆ Excel文字化け防止BOM付与）
   const handleDownloadCsv = () => {
@@ -789,30 +977,161 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsYearEndPanelOpen(prev => !prev)}
+                className={`px-3 py-1.5 rounded-xl font-black text-xs transition flex items-center gap-1.5 cursor-pointer border whitespace-nowrap shrink-0 ${
+                  isYearEndPanelOpen
+                    ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                    : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border-emerald-300'
+                }`}
+              >
+                <Calculator className="w-3.5 h-3.5" />
+                <span>
+                  年末調整 控除入力（{yearEndCalc.diff >= 0 ? `還付見込 ¥${yearEndCalc.diff.toLocaleString()}` : `徴収見込 ¥${Math.abs(yearEndCalc.diff).toLocaleString()}`}）
+                </span>
+              </button>
               <button
                 onClick={handleDownloadCsv}
-                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer shadow-2xs whitespace-nowrap shrink-0"
               >
                 <Download className="w-3.5 h-3.5" />
                 CSV出力
               </button>
               <button
                 onClick={() => window.print()}
-                className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs"
+                className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold text-xs transition flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap shrink-0"
               >
                 <Printer className="w-3.5 h-3.5" />
                 A4横で印刷・PDF保存
               </button>
               <button
                 onClick={() => setIsFullscreen(!isFullscreen)}
-                className="p-1.5 border border-slate-200 rounded-xl hover:bg-slate-100 text-slate-600 transition cursor-pointer"
+                className="p-1.5 border border-slate-200 rounded-xl hover:bg-slate-100 text-slate-600 transition cursor-pointer shrink-0"
                 title={isFullscreen ? '通常表示に戻す' : '全画面表示'}
               >
                 {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
               </button>
             </div>
           </div>
+
+          {/* 🧾 年末調整 保険料・住宅ローン控除 かんたん入力 ＆ 12月給与明細還付反映パネル */}
+          {isYearEndPanelOpen && currentEmployee && (
+            <div className="bg-white rounded-2xl border-2 border-emerald-300 p-4 mb-4 shadow-sm space-y-3 print:hidden max-w-[1140px] w-full mx-auto">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+                <div>
+                  <h4 className="text-xs font-black text-emerald-950 flex items-center gap-1.5">
+                    <Calculator className="w-4 h-4 text-emerald-600" />
+                    <span>【{currentEmployee.name} 様】令和{reiwaYear}年分 年末調整 各種控除額の入力（源泉徴収簿 ⑬〜㉔欄へ即時印字）</span>
+                  </h4>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    保険料控除申告書・住宅ローン控除申告書の控除額を入力すると、年調年税額と還付金（または不足額）が自動計算されます。
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleSaveYearEndInputs}
+                    disabled={isSavingYearEnd}
+                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-900 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>控除額を保存</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyYearEndToDecPayslip}
+                    disabled={isSavingYearEnd}
+                    className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                    title="12月度給与明細の所得税枠で還付金（または追加徴収）を自動精算します"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                    <span>⚡ 12月給与明細へ還付/徴収を反映</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">⑮ 生命保険料控除(上限12万)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="120000"
+                    value={currentYearEndInput.lifeInsurance}
+                    onChange={e => updateCurrentYearEndField({ lifeInsurance: Math.min(120000, Math.max(0, parseInt(e.target.value, 10) || 0)) })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-bold text-right"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">⑯ 地震保険料控除(上限5万)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="50000"
+                    value={currentYearEndInput.earthInsurance}
+                    onChange={e => updateCurrentYearEndField({ earthInsurance: Math.min(50000, Math.max(0, parseInt(e.target.value, 10) || 0)) })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-bold text-right"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">⑭ iDeCo・小規模共済等</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={currentYearEndInput.smallMutual}
+                    onChange={e => updateCurrentYearEndField({ smallMutual: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-bold text-right"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">⑬ 申告社保(国民年金等)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={currentYearEndInput.decSocial}
+                    onChange={e => updateCurrentYearEndField({ decSocial: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-bold text-right"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-600 mb-0.5">⑰ 配偶者(特別)控除(上限38万)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="380000"
+                    value={currentYearEndInput.spouseDeductionOverride ?? yearEndCalc.spouseDeduction}
+                    onChange={e => updateCurrentYearEndField({ spouseDeductionOverride: Math.min(380000, Math.max(0, parseInt(e.target.value, 10) || 0)) })}
+                    className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono font-bold text-right"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] font-bold text-indigo-700 mb-0.5">㉔ 住宅ローン控除(税額控除)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={currentYearEndInput.housingDeduction}
+                    onChange={e => updateCurrentYearEndField({ housingDeduction: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+                    className="w-full bg-indigo-50/50 border border-indigo-300 rounded-lg px-2.5 py-1.5 font-mono font-bold text-right text-indigo-900"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-emerald-50/80 border border-emerald-200 rounded-xl px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-4 text-slate-700 font-bold">
+                  <span>年間徴収済税額: <strong className="font-mono">¥{yearEndCalc.paidTaxTotal.toLocaleString()}</strong></span>
+                  <span>−</span>
+                  <span>確定年調年税額(㉖): <strong className="font-mono text-indigo-800">¥{yearEndCalc.annualTax.toLocaleString()}</strong></span>
+                </div>
+                <div className={`font-black text-sm font-mono ${yearEndCalc.diff >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
+                  {yearEndCalc.diff >= 0
+                    ? `🎁 超過（還付金額）: ¥${yearEndCalc.diff.toLocaleString()}`
+                    : `⚠️ 不足（追加徴収額）: ¥${Math.abs(yearEndCalc.diff).toLocaleString()}`}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* ═════════════════════════════════════════════════════════════════ */}
           {/* 📜 国税庁公式「給与所得に対する源泉徴収簿」用紙（A4横 100%完全再現） */}
@@ -893,7 +1212,11 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
                       </div>
                       <div className="w-28 px-1.5 py-0.5 text-[7pt] flex flex-col justify-center">
                         <div>
-                          生年月日 {birthWareki.gengo} <span className="font-mono font-bold">{birthWareki.year}</span> 年 <span className="font-mono font-bold">{birthWareki.month}</span> 月 <span className="font-mono font-bold">{birthWareki.day}</span> 日 生
+                          {birthWareki.hasValidDate ? (
+                            <>生年月日 {birthWareki.gengo} <span className="font-mono font-bold">{birthWareki.year === 1 ? '元' : birthWareki.year}</span> 年 <span className="font-mono font-bold">{birthWareki.month}</span> 月 <span className="font-mono font-bold">{birthWareki.day}</span> 日 生</>
+                          ) : (
+                            <>生年月日 　 年 　 月 　 日 生</>
+                          )}
                         </div>
                         <div className="text-slate-500 text-[6.5pt]">
                           整理番号: <span className="font-mono text-slate-900 font-bold">{currentEmployee?.employee_number || '-'}</span>
@@ -928,17 +1251,17 @@ export const WithholdingTaxLedgerViewer: React.FC<WithholdingTaxLedgerViewerProp
                       <tbody>
                         <tr className="border-b border-slate-900 font-mono">
                           <td className="border-r border-slate-900 font-sans p-0.5">当初</td>
-                          <td className="border-r border-slate-900 p-0.5 font-sans">有・<span className="font-bold underline">無</span></td>
+                          <td className="border-r border-slate-900 p-0.5 font-sans">有</td>
+                          <td className="border-r border-slate-900 p-0.5 font-bold">{currentEmployee?.has_spouse ? '有' : '無'}</td>
+                          <td className="border-r border-slate-900 p-0.5">-</td>
+                          <td className="border-r border-slate-900 p-0.5">-</td>
+                          <td className="border-r border-slate-900 p-0.5">{currentEmployee?.dependents_count || '-'}</td>
+                          <td className="border-r border-slate-900 p-0.5">-</td>
+                          <td className="border-r border-slate-900 p-0.5">-</td>
+                          <td className="border-r border-slate-900 p-0.5">-</td>
                           <td className="border-r border-slate-900 p-0.5">無</td>
-                          <td className="border-r border-slate-900 p-0.5">-</td>
-                          <td className="border-r border-slate-900 p-0.5">-</td>
-                          <td className="border-r border-slate-900 p-0.5">-</td>
-                          <td className="border-r border-slate-900 p-0.5">-</td>
-                          <td className="border-r border-slate-900 p-0.5">-</td>
-                          <td className="border-r border-slate-900 p-0.5">-</td>
                           <td className="border-r border-slate-900 p-0.5">無</td>
-                          <td className="border-r border-slate-900 p-0.5">無</td>
-                          <td className="p-0.5 font-bold">{currentEmployee?.dependents_count || 0}</td>
+                          <td className="p-0.5 font-bold">{(currentEmployee?.dependents_count || 0) + (currentEmployee?.has_spouse ? 1 : 0)}</td>
                         </tr>
                         <tr className="bg-slate-50 text-[6pt] font-mono text-slate-500">
                           <td colSpan={2} className="border-r border-slate-900 font-sans p-0.2">控除額 (万円)</td>
