@@ -60,6 +60,28 @@ export interface AttendanceSummary {
   late_early_hours: number;
 }
 
+export interface DeductionCalculationSettings {
+  absence_enabled: boolean; // 欠勤控除を行うか
+  absence_base_mode: 'base_only' | 'base_and_fixed_allowances'; // 欠勤控除の対象賃金（基本給のみ | 基本給＋固定手当）
+  absence_days_basis: 'fixed_days' | 'calendar_days' | 'scheduled_days'; // 割る日数（月平均所定日数固定 | 当月暦日数 | 当月所定労働日数）
+  monthly_standard_days: number; // 月平均所定労働日数（デフォルト: 20）
+  monthly_standard_hours: number; // 月平均所定労働時間（デフォルト: 160）
+  late_early_enabled: boolean; // 遅刻・早退控除を行うか
+  late_early_base_mode: 'base_only' | 'base_and_fixed_allowances'; // 遅刻・早退控除の対象賃金
+  deduction_rounding: 'floor' | 'round' | 'ceil'; // 控除額の端数処理（切り捨て＝従業員有利 | 四捨五入 | 切り上げ）
+}
+
+export const DEFAULT_DEDUCTION_SETTINGS: DeductionCalculationSettings = {
+  absence_enabled: true,
+  absence_base_mode: 'base_only',
+  absence_days_basis: 'fixed_days',
+  monthly_standard_days: 20,
+  monthly_standard_hours: 160,
+  late_early_enabled: true,
+  late_early_base_mode: 'base_and_fixed_allowances',
+  deduction_rounding: 'floor'
+};
+
 export interface PayrollSettings {
   closing_day: string;
   payment_month: string;
@@ -72,6 +94,8 @@ export interface PayrollSettings {
   nursing_insurance_rate?: number; // 指定があれば上書き
   pension_insurance_rate?: number; // 指定があれば上書き
   rounding_method: 'floor' | 'round';
+  deduction_settings?: Partial<DeductionCalculationSettings>; // 欠勤・遅刻早退の控除計算設定
+  scheduled_work_days_in_month?: number; // 当月所定労働日数（absence_days_basis === 'scheduled_days' 時）
   target_month?: number; // 支給対象月 (1〜12月)
   target_year?: number; // 支給対象年 (西暦)
   year_month?: string; // 支給対象年月 (YYYY-MM)
@@ -317,9 +341,19 @@ export function calculatePayroll(
   } else {
     // 【月給制】
     baseSalary = profile.base_salary || 0;
-    // 1時間あたり基礎賃金（所定労働時間 160h 想定）
+    const dedCfg: DeductionCalculationSettings = {
+      ...DEFAULT_DEDUCTION_SETTINGS,
+      ...(settings?.deduction_settings || {})
+    };
+    const roundDeduction = (val: number) => {
+      if (dedCfg.deduction_rounding === 'ceil') return Math.ceil(val);
+      if (dedCfg.deduction_rounding === 'round') return Math.round(val);
+      return Math.floor(val);
+    };
+
+    // 1時間あたり基礎賃金（会社設定の月平均所定労働時間、デフォルト 160h）
     // 労基法第37条第5項・施行規則第21条（除外手当7種限定列挙）準拠: 役職手当、資格・職能手当、特別手当を算入
-    const monthlyStandardHours = 160;
+    const monthlyStandardHours = Math.max(1, Number(dedCfg.monthly_standard_hours) || 160);
     const baseForOvertime = baseSalary + 
       (profile.position_allowance || 0) + 
       (profile.qualification_allowance || 0) + 
@@ -351,7 +385,20 @@ export function calculatePayroll(
     // 休日割増手当 (1.35倍)
     holidayAllowance = round(attendance.holiday_hours * hourlyFromMonthly * 1.35);
 
-    const standardWorkDays = 20;
+    // 割る日数の決定（月平均所定日数固定 | 当月暦日数 | 当月所定労働日数）
+    let standardWorkDays = Math.max(1, Number(dedCfg.monthly_standard_days) || 20);
+    if (dedCfg.absence_days_basis === 'calendar_days') {
+      const evalY = settings?.target_year || (settings?.year_month ? Number(settings.year_month.split('-')[0]) : new Date().getFullYear());
+      const evalM = settings?.target_month || (settings?.year_month ? Number(settings.year_month.split('-')[1]) : (new Date().getMonth() + 1));
+      if (evalY && evalM) {
+        standardWorkDays = new Date(evalY, evalM, 0).getDate();
+      } else {
+        standardWorkDays = 30;
+      }
+    } else if (dedCfg.absence_days_basis === 'scheduled_days' && settings?.scheduled_work_days_in_month && settings.scheduled_work_days_in_month > 0) {
+      standardWorkDays = settings.scheduled_work_days_in_month;
+    }
+
     const totalWorkedDays = (attendance.work_days || 0) + (attendance.paid_leave_days || 0);
 
     const allAllowances = (profile.position_allowance || 0) + 
@@ -361,18 +408,26 @@ export function calculatePayroll(
       (profile.special_allowance || 0) + 
       (profile.fixed_overtime_allowance || 0);
 
-    // 欠勤控除 (1日あたり控除額 = 基本給 / 所定日数20日)
-    // 完全休業（出勤0日かつ有休0日、かつ欠勤日数が所定日数以上）のときは、特別手当や固定残業手当も含め全額を控除し、
-    // 打刻0日でも finalAbsenceDays === 0（打刻しない管理職等の満額試算時）の場合は手当を0にしない
-    if (totalWorkedDays === 0 && finalAbsenceDays >= standardWorkDays) {
-      absenceDeduction = baseSalary + allAllowances;
-    } else if (finalAbsenceDays > 0) {
-      absenceDeduction = round(finalAbsenceDays * (baseSalary / standardWorkDays));
+    // 欠勤控除（会社の控除計算設定に完全準拠）
+    if (dedCfg.absence_enabled) {
+      const absenceTargetWage = dedCfg.absence_base_mode === 'base_and_fixed_allowances'
+        ? (baseSalary + allAllowances)
+        : baseSalary;
+
+      // 完全休業（出勤0日かつ有休0日、かつ欠勤日数が所定日数以上）のときは、特別手当や固定残業手当も含め全額を控除
+      if (totalWorkedDays === 0 && finalAbsenceDays >= standardWorkDays) {
+        absenceDeduction = baseSalary + allAllowances;
+      } else if (finalAbsenceDays > 0) {
+        absenceDeduction = roundDeduction(finalAbsenceDays * (absenceTargetWage / standardWorkDays));
+      }
     }
 
-    // 遅刻早退控除
-    if (attendance.late_early_hours > 0) {
-      lateEarlyDeduction = round(attendance.late_early_hours * hourlyFromMonthly);
+    // 遅刻早退控除（会社の控除計算設定に完全準拠）
+    if (dedCfg.late_early_enabled && attendance.late_early_hours > 0) {
+      const lateTargetWage = dedCfg.late_early_base_mode === 'base_only'
+        ? baseSalary
+        : baseForOvertime;
+      lateEarlyDeduction = roundDeduction(attendance.late_early_hours * (lateTargetWage / monthlyStandardHours));
     }
   }
 

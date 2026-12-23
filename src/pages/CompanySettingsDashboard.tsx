@@ -3,6 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AppSwitcher from '../components/AppSwitcher';
 import { DEFAULT_EMPLOYMENT_RULES } from '../lib/defaultRules';
+import { DEFAULT_DEDUCTION_SETTINGS, type DeductionCalculationSettings } from '../lib/payrollEngine';
 import { OfficialCompanyCalendarDoc } from '../components/OfficialCompanyCalendarDoc';
 import { OrgChartPrintModal } from '../components/OrgChartPrintModal';
 import { OfficialLaborContractDoc } from '../components/OfficialLaborContractDoc';
@@ -843,7 +844,8 @@ export default function CompanySettingsDashboard() {
     health_insurance_rate: 0.0494, // 滋賀県 9.88% 折半 4.94%
     pension_rate: 0.0915,
     employment_insurance_rate: 0.006,
-    commuting_allowance_limit: 150000
+    commuting_allowance_limit: 150000,
+    deduction_settings: { ...DEFAULT_DEDUCTION_SETTINGS } as DeductionCalculationSettings
   });
 
   // 6. 就業規則・AI State
@@ -1024,7 +1026,11 @@ export default function CompanySettingsDashboard() {
         if (tData.payroll_common_settings) {
           setPayrollSettings(prev => ({
             ...prev,
-            ...tData.payroll_common_settings
+            ...tData.payroll_common_settings,
+            deduction_settings: {
+              ...DEFAULT_DEDUCTION_SETTINGS,
+              ...(tData.payroll_common_settings.deduction_settings || {})
+            }
           }));
         }
 
@@ -1936,8 +1942,14 @@ export default function CompanySettingsDashboard() {
         if ((mergedPayrollSettings as any).nursing_insurance_rate !== undefined) cleanPayrollSettingsPayload.nursing_insurance_rate = (mergedPayrollSettings as any).nursing_insurance_rate;
         if ((mergedPayrollSettings as any).pension_insurance_rate !== undefined) cleanPayrollSettingsPayload.pension_insurance_rate = (mergedPayrollSettings as any).pension_insurance_rate;
         if ((mergedPayrollSettings as any).employment_insurance_rate !== undefined) cleanPayrollSettingsPayload.employment_insurance_rate = (mergedPayrollSettings as any).employment_insurance_rate;
+        if ((mergedPayrollSettings as any).deduction_settings !== undefined) cleanPayrollSettingsPayload.deduction_settings = (mergedPayrollSettings as any).deduction_settings;
 
-        await supabase.from('payroll_settings').upsert(cleanPayrollSettingsPayload, { onConflict: 'tenant_id' });
+        const { error: psUpsertErr } = await supabase.from('payroll_settings').upsert(cleanPayrollSettingsPayload, { onConflict: 'tenant_id' });
+        if (psUpsertErr && cleanPayrollSettingsPayload.deduction_settings !== undefined) {
+          // deduction_settings カラム未適用環境への安全フォールバック（tenants.payroll_common_settings 側で確実に永続化）
+          delete cleanPayrollSettingsPayload.deduction_settings;
+          await supabase.from('payroll_settings').upsert(cleanPayrollSettingsPayload, { onConflict: 'tenant_id' });
+        }
       } catch (pErr) {
         console.warn('payroll_settings sync:', pErr);
       }
@@ -5970,6 +5982,198 @@ export default function CompanySettingsDashboard() {
                 </div>
               </div>
             </div>
+
+            {/* ✂️ 控除の計算設定（欠勤控除・遅刻早退控除） */}
+            {(() => {
+              const dedCfg: DeductionCalculationSettings = {
+                ...DEFAULT_DEDUCTION_SETTINGS,
+                ...(payrollSettings.deduction_settings || {})
+              };
+              const updateDed = (patch: Partial<DeductionCalculationSettings>) => {
+                setPayrollSettings({
+                  ...payrollSettings,
+                  deduction_settings: { ...dedCfg, ...patch }
+                });
+              };
+              const sampleBase = 250000;
+              const sampleAllowance = 30000;
+              const sampleWage = dedCfg.absence_base_mode === 'base_and_fixed_allowances' ? (sampleBase + sampleAllowance) : sampleBase;
+              const sampleDays = dedCfg.absence_days_basis === 'calendar_days' ? 30 : Math.max(1, Number(dedCfg.monthly_standard_days) || 20);
+              const rawSampleAbs = sampleWage / sampleDays;
+              const sampleAbsAmount = !dedCfg.absence_enabled
+                ? 0
+                : dedCfg.deduction_rounding === 'ceil'
+                ? Math.ceil(rawSampleAbs)
+                : dedCfg.deduction_rounding === 'round'
+                ? Math.round(rawSampleAbs)
+                : Math.floor(rawSampleAbs);
+              const sampleLateWage = dedCfg.late_early_base_mode === 'base_only' ? sampleBase : (sampleBase + sampleAllowance);
+              const sampleHours = Math.max(1, Number(dedCfg.monthly_standard_hours) || 160);
+              const rawSampleLate = sampleLateWage / sampleHours;
+              const sampleLateAmount = !dedCfg.late_early_enabled
+                ? 0
+                : dedCfg.deduction_rounding === 'ceil'
+                ? Math.ceil(rawSampleLate)
+                : dedCfg.deduction_rounding === 'round'
+                ? Math.round(rawSampleLate)
+                : Math.floor(rawSampleLate);
+
+              return (
+                <div className="bg-gradient-to-br from-rose-50/50 via-white to-amber-50/40 p-5 rounded-2xl border border-rose-200/80 space-y-4 text-xs">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-rose-100">
+                    <div>
+                      <h4 className="font-black text-slate-800 text-sm flex items-center gap-1.5">
+                        <span>✂️</span>
+                        <span>控除の計算設定（欠勤・遅刻早退）</span>
+                        <span className="text-[10px] font-bold bg-rose-100 text-rose-700 px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">
+                          月給制・自動計算連動
+                        </span>
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        欠勤・遅刻・早退があった場合の給与控除ルールを設定します。給与計算・Web明細に即座に反映されます。
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* 欠勤控除 */}
+                    <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 shadow-2xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-black text-slate-800">欠勤控除の計算方法</span>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={dedCfg.absence_enabled}
+                            onChange={e => updateDed({ absence_enabled: e.target.checked })}
+                            className="w-4 h-4 rounded accent-rose-600 cursor-pointer"
+                          />
+                          <span className="font-bold text-slate-700 whitespace-nowrap">
+                            {dedCfg.absence_enabled ? '控除する' : '控除しない（0円）'}
+                          </span>
+                        </label>
+                      </div>
+
+                      {dedCfg.absence_enabled && (
+                        <>
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 block mb-1">控除の対象に含める賃金</label>
+                            <select
+                              value={dedCfg.absence_base_mode}
+                              onChange={e => updateDed({ absence_base_mode: e.target.value as any })}
+                              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-slate-800"
+                            >
+                              <option value="base_only">基本給のみ（一般的な規定）</option>
+                              <option value="base_and_fixed_allowances">基本給 ＋ 固定手当（役職・資格・住宅・家族・特別・固定残業）</option>
+                            </select>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-500 block mb-1">1日あたり単価の割る日数</label>
+                              <select
+                                value={dedCfg.absence_days_basis}
+                                onChange={e => updateDed({ absence_days_basis: e.target.value as any })}
+                                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-slate-800"
+                              >
+                                <option value="fixed_days">月平均所定労働日数（固定）</option>
+                                <option value="calendar_days">当月の暦日数（28〜31日）</option>
+                                <option value="scheduled_days">当月の所定労働日数</option>
+                              </select>
+                            </div>
+                            <div>
+                              <label className="text-[10px] font-bold text-slate-500 block mb-1">月平均所定労働日数（日）</label>
+                              <input
+                                type="number"
+                                step="0.5"
+                                min="1"
+                                max="31"
+                                value={dedCfg.monthly_standard_days}
+                                onChange={e => updateDed({ monthly_standard_days: parseFloat(e.target.value) || 20 })}
+                                className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-slate-800 text-center"
+                              />
+                            </div>
+                          </div>
+                        </>
+                      )}
+                    </div>
+
+                    {/* 遅刻・早退控除 ＆ 端数処理 */}
+                    <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3 shadow-2xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-black text-slate-800">遅刻・早退控除 ＆ 端数処理</span>
+                        <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={dedCfg.late_early_enabled}
+                            onChange={e => updateDed({ late_early_enabled: e.target.checked })}
+                            className="w-4 h-4 rounded accent-rose-600 cursor-pointer"
+                          />
+                          <span className="font-bold text-slate-700 whitespace-nowrap">
+                            {dedCfg.late_early_enabled ? '控除する' : '控除しない（0円）'}
+                          </span>
+                        </label>
+                      </div>
+
+                      {dedCfg.late_early_enabled && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 block mb-1">遅刻・早退の控除対象賃金</label>
+                            <select
+                              value={dedCfg.late_early_base_mode}
+                              onChange={e => updateDed({ late_early_base_mode: e.target.value as any })}
+                              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-slate-800"
+                            >
+                              <option value="base_and_fixed_allowances">基本給 ＋ 対象手当（残業単価基準）</option>
+                              <option value="base_only">基本給のみ</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className="text-[10px] font-bold text-slate-500 block mb-1">月平均所定労働時間（h）</label>
+                            <input
+                              type="number"
+                              step="1"
+                              min="1"
+                              max="250"
+                              value={dedCfg.monthly_standard_hours}
+                              onChange={e => updateDed({ monthly_standard_hours: parseFloat(e.target.value) || 160 })}
+                              className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-slate-800 text-center"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="text-[10px] font-bold text-slate-500 block mb-1">控除額の1円未満端数処理</label>
+                        <select
+                          value={dedCfg.deduction_rounding}
+                          onChange={e => updateDed({ deduction_rounding: e.target.value as any })}
+                          className="w-full bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-slate-800"
+                        >
+                          <option value="floor">切り捨て（従業員有利・おすすめ）</option>
+                          <option value="round">四捨五入</option>
+                          <option value="ceil">切り上げ</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* リアルタイム計算例プレビュー */}
+                  <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold text-amber-900">
+                      💡 計算シミュレーション（例：基本給 ¥250,000・固定手当 ¥30,000 の従業員）
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 text-xs font-black">
+                      <span className="bg-white px-2.5 py-1 rounded-lg border border-amber-200 text-rose-700 whitespace-nowrap">
+                        欠勤1日あたり: -¥{sampleAbsAmount.toLocaleString()}
+                      </span>
+                      <span className="bg-white px-2.5 py-1 rounded-lg border border-amber-200 text-amber-800 whitespace-nowrap">
+                        遅刻・早退1時間あたり: -¥{sampleLateAmount.toLocaleString()}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* 🏥 社会保険料率マスタ（協会けんぽ管轄都道府県） */}
             {(() => {

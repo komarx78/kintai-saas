@@ -102,6 +102,31 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
     checkOutGps: null
   });
 
+  // ✏️ 勤怠タイムカード一括編集モード State
+  const [isBulkEditMode, setIsBulkEditMode] = useState(false);
+  const [bulkDrafts, setBulkDrafts] = useState<Record<string, {
+    recordId: string | null;
+    checkIn: string;
+    checkOut: string;
+    breakMinutes: string;
+    status: string;
+    note: string;
+    dirty: boolean;
+  }>>({});
+  const [bulkSelectedDates, setBulkSelectedDates] = useState<string[]>([]);
+  const [bulkFillCheckIn, setBulkFillCheckIn] = useState('09:00');
+  const [bulkFillCheckOut, setBulkFillCheckOut] = useState('18:00');
+  const [bulkFillBreak, setBulkFillBreak] = useState('60');
+  const [bulkFillStatus, setBulkFillStatus] = useState('退勤済');
+  const [isSavingBulk, setIsSavingBulk] = useState(false);
+
+  // 従業員・月切り替え時は一括編集モードを安全にリセット
+  useEffect(() => {
+    setIsBulkEditMode(false);
+    setBulkDrafts({});
+    setBulkSelectedDates([]);
+  }, [selectedUserId, currentMonth, viewMode]);
+
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const showToast = (msg: string) => {
@@ -979,6 +1004,183 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
     }
   };
 
+  // ✏️ 一括編集モードを開始（当月全日程を下書きに展開）
+  const handleStartBulkEdit = () => {
+    if (closingInfo?.isClosed) {
+      alert(`⚠️ 当月（${currentMonth.getFullYear()}年${currentMonth.getMonth() + 1}月）は勤怠締め確定済みのため、一括編集はロックされています。\n修正が必要な場合は、先に「締めロックを解除」してください。`);
+      return;
+    }
+    const initialDrafts: typeof bulkDrafts = {};
+    selectedUserRows.forEach((row: any) => {
+      const breakStr = row.record?.break_minutes != null
+        ? String(row.record.break_minutes)
+        : (row.breakMins ? String(row.breakMins) : '60');
+      initialDrafts[row.dateStr] = {
+        recordId: row.record?.id || null,
+        checkIn: row.record?.check_in_time ? String(row.record.check_in_time).slice(0, 5) : '',
+        checkOut: row.record?.check_out_time ? String(row.record.check_out_time).slice(0, 5) : '',
+        breakMinutes: breakStr,
+        status: row.record?.status || '退勤済',
+        note: row.record?.note || '',
+        dirty: false
+      };
+    });
+    setBulkDrafts(initialDrafts);
+    setBulkSelectedDates([]);
+    setIsBulkEditMode(true);
+  };
+
+  // ✏️ 1行の下書き更新
+  const updateBulkDraftRow = (
+    dateStr: string,
+    patch: Partial<{ checkIn: string; checkOut: string; breakMinutes: string; status: string; note: string }>
+  ) => {
+    setBulkDrafts(prev => {
+      const cur = prev[dateStr] || {
+        recordId: null,
+        checkIn: '',
+        checkOut: '',
+        breakMinutes: '60',
+        status: '退勤済',
+        note: '',
+        dirty: false
+      };
+      return {
+        ...prev,
+        [dateStr]: { ...cur, ...patch, dirty: true }
+      };
+    });
+  };
+
+  // ⚡ チェックした複数日に一括適用
+  const handleApplyBulkFillToSelected = () => {
+    if (bulkSelectedDates.length === 0) {
+      alert('一括反映する日付にチェックを入れてください。');
+      return;
+    }
+    setBulkDrafts(prev => {
+      const next = { ...prev };
+      bulkSelectedDates.forEach(dateStr => {
+        const cur = next[dateStr];
+        if (!cur) return;
+        const isOffStatus = bulkFillStatus === '欠勤' || bulkFillStatus === '有給休暇' || bulkFillStatus === '公休';
+        next[dateStr] = {
+          ...cur,
+          checkIn: isOffStatus ? '' : bulkFillCheckIn,
+          checkOut: isOffStatus ? '' : bulkFillCheckOut,
+          breakMinutes: isOffStatus ? '0' : bulkFillBreak,
+          status: bulkFillStatus,
+          dirty: true
+        };
+      });
+      return next;
+    });
+    showToast(`⚡ ${bulkSelectedDates.length}日分に一括反映しました（「一括保存」で確定します）`);
+  };
+
+  // 🗓️ 確定シフト時刻を未打刻日に一括反映
+  const handleApplyShiftsToEmptyDays = () => {
+    if (!selectedUserId) return;
+    let appliedCount = 0;
+    setBulkDrafts(prev => {
+      const next = { ...prev };
+      selectedUserRows.forEach((row: any) => {
+        const cur = next[row.dateStr];
+        if (!cur || (cur.checkIn && cur.checkOut)) return;
+        const shift = shiftsList.find(
+          (s: any) => s.user_id === selectedUserId && (s.date === row.dateStr || s.work_date === row.dateStr || s.target_date === row.dateStr)
+        );
+        if (shift && shift.start_time && shift.end_time && !shift.is_holiday) {
+          next[row.dateStr] = {
+            ...cur,
+            checkIn: String(shift.start_time).slice(0, 5),
+            checkOut: String(shift.end_time).slice(0, 5),
+            breakMinutes: shift.break_minutes != null ? String(shift.break_minutes) : '60',
+            status: '退勤済',
+            dirty: true
+          };
+          appliedCount++;
+        }
+      });
+      return next;
+    });
+    if (appliedCount > 0) {
+      showToast(`🗓️ 確定シフトから ${appliedCount}日分の時刻を反映しました（「一括保存」で確定します）`);
+    } else {
+      alert('反映対象の確定シフト（未打刻日）が見つかりませんでした。');
+    }
+  };
+
+  // 💾 変更した全日程を実DB（attendance_records）へ一括保存
+  const handleSaveBulkEdit = async () => {
+    if (!tenantId || !selectedUserId) return;
+    if (closingInfo?.isClosed) {
+      alert('⚠️ 当月は勤怠締め確定済みのため保存できません。');
+      return;
+    }
+
+    const dirtyEntries = Object.entries(bulkDrafts).filter(([, d]) => d.dirty);
+    if (dirtyEntries.length === 0) {
+      setIsBulkEditMode(false);
+      return;
+    }
+
+    setIsSavingBulk(true);
+    try {
+      let savedCount = 0;
+      for (const [dateStr, d] of dirtyEntries) {
+        const breakNum = d.breakMinutes !== '' ? parseInt(d.breakMinutes, 10) : null;
+        const breakVal = breakNum !== null && !isNaN(breakNum) ? breakNum : null;
+
+        if (d.recordId) {
+          const { error } = await supabase
+            .from('attendance_records')
+            .update({
+              check_in_time: d.checkIn || null,
+              check_out_time: d.checkOut || null,
+              break_minutes: breakVal,
+              status: d.status,
+              note: d.note || null
+            })
+            .eq('id', d.recordId)
+            .eq('tenant_id', tenantId);
+          if (error) throw error;
+          savedCount++;
+        } else {
+          // 完全に空（時刻なし・備考なし・デフォルト退勤済）の新規行は無駄に作成しない
+          if (!d.checkIn && !d.checkOut && !d.note && d.status === '退勤済') {
+            continue;
+          }
+          const { error } = await supabase
+            .from('attendance_records')
+            .insert({
+              tenant_id: tenantId,
+              user_id: selectedUserId,
+              date: dateStr,
+              check_in_time: d.checkIn || null,
+              check_out_time: d.checkOut || null,
+              break_minutes: breakVal,
+              status: d.status,
+              note: d.note || null
+            });
+          if (error) throw error;
+          savedCount++;
+        }
+      }
+
+      setIsBulkEditMode(false);
+      setBulkDrafts({});
+      setBulkSelectedDates([]);
+      await fetchData();
+      showToast(`💾 ${savedCount}日分の勤怠データを一括保存しました！`);
+    } catch (err: any) {
+      console.error('Bulk save attendance error:', err);
+      alert('一括保存中にエラーが発生しました: ' + (err?.message || '不明なエラー'));
+    } finally {
+      setIsSavingBulk(false);
+    }
+  };
+
   // 月間勤怠CSVダウンロード
   const handleExportCsv = () => {
     const year = currentMonth.getFullYear();
@@ -1626,28 +1828,203 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
 
               {/* 1日〜末日 タイムカードテーブル */}
               <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-                <div className="p-4 bg-slate-50 border-b border-slate-200 flex justify-between items-center">
-                  <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
-                    <FileText className="w-4 h-4 text-blue-600" />
-                    {selectedUser?.name} さんの月間出勤簿明細（{currentMonth.getFullYear()}年{currentMonth.getMonth() + 1}月）
-                  </h3>
-                  <span className="text-xs text-slate-400 font-medium">
-                    ※申請中の項目はその場で「承認」「却下」できます
-                  </span>
+                <div className="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap justify-between items-center gap-3">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-blue-600 shrink-0" />
+                      <span>{selectedUser?.name} さんの月間出勤簿明細（{currentMonth.getFullYear()}年{currentMonth.getMonth() + 1}月）</span>
+                    </h3>
+                    <span className="text-xs text-slate-400 font-medium">
+                      {isBulkEditMode
+                        ? '✏️ 一括編集モード中：表を直接書き換えて「一括保存」を押してください（青枠が変更済みの行です）'
+                        : '※申請中の項目はその場で「承認」「却下」できます'}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isBulkEditMode ? (
+                      <button
+                        type="button"
+                        onClick={handleStartBulkEdit}
+                        disabled={closingInfo?.isClosed}
+                        className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-bold text-xs rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                        title={closingInfo?.isClosed ? '月次締めロック中は一括編集できません' : '当月の出勤簿を一覧表のまま一括編集します'}
+                      >
+                        <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                        <span>勤怠を一括編集</span>
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsBulkEditMode(false);
+                            setBulkDrafts({});
+                            setBulkSelectedDates([]);
+                          }}
+                          disabled={isSavingBulk}
+                          className="px-3.5 py-2 bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 font-bold text-xs rounded-xl transition cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          キャンセル
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleSaveBulkEdit}
+                          disabled={isSavingBulk}
+                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-400 text-white font-black text-xs rounded-xl shadow-md transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {isSavingBulk ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <CheckCheck className="w-4 h-4 shrink-0" />
+                          )}
+                          <span>
+                            {isSavingBulk
+                              ? '一括保存中...'
+                              : `変更した ${Object.values(bulkDrafts).filter(d => d.dirty).length}日分を一括保存`}
+                          </span>
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
+
+                {/* ⚡ 一括入力アシストツールバー（一括編集モード時のみ表示） */}
+                {isBulkEditMode && (
+                  <div className="p-3.5 bg-blue-50/70 border-b border-blue-200 space-y-2.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-black text-blue-900 whitespace-nowrap">⚡ 一括選択:</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targets = selectedUserRows
+                              .filter((r: any) => r.dayOfWeek !== 0 && r.dayOfWeek !== 6 && !bulkDrafts[r.dateStr]?.checkIn && !r.approvedLeave)
+                              .map((r: any) => r.dateStr);
+                            setBulkSelectedDates(targets);
+                          }}
+                          className="px-2.5 py-1 bg-white hover:bg-blue-100 text-blue-800 border border-blue-300 rounded-lg font-bold transition cursor-pointer whitespace-nowrap"
+                        >
+                          平日の未打刻日を選択
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const targets = selectedUserRows
+                              .filter((r: any) => !bulkDrafts[r.dateStr]?.checkIn)
+                              .map((r: any) => r.dateStr);
+                            setBulkSelectedDates(targets);
+                          }}
+                          className="px-2.5 py-1 bg-white hover:bg-blue-100 text-blue-800 border border-blue-300 rounded-lg font-bold transition cursor-pointer whitespace-nowrap"
+                        >
+                          未打刻日をすべて選択
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBulkSelectedDates([])}
+                          className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 rounded-lg font-bold transition cursor-pointer whitespace-nowrap"
+                        >
+                          選択解除
+                        </button>
+                        <span className="text-blue-700 font-bold ml-1 whitespace-nowrap">
+                          （選択中: {bulkSelectedDates.length}日）
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleApplyShiftsToEmptyDays}
+                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        🗓️ 確定シフト時刻を未打刻日に一括反映
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 bg-white p-2.5 rounded-xl border border-blue-200">
+                      <span className="font-bold text-slate-700 whitespace-nowrap">選択日に一括セット:</span>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[11px] text-slate-500 font-bold">出勤</span>
+                        <input
+                          type="time"
+                          value={bulkFillCheckIn}
+                          onChange={e => setBulkFillCheckIn(e.target.value)}
+                          className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-slate-800"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[11px] text-slate-500 font-bold">退勤</span>
+                        <input
+                          type="time"
+                          value={bulkFillCheckOut}
+                          onChange={e => setBulkFillCheckOut(e.target.value)}
+                          className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-mono font-bold text-slate-800"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[11px] text-slate-500 font-bold">休憩(分)</span>
+                        <input
+                          type="number"
+                          min="0"
+                          max="240"
+                          value={bulkFillBreak}
+                          onChange={e => setBulkFillBreak(e.target.value)}
+                          className="w-16 bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-bold text-center text-slate-800"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <span className="text-[11px] text-slate-500 font-bold">区分</span>
+                        <select
+                          value={bulkFillStatus}
+                          onChange={e => setBulkFillStatus(e.target.value)}
+                          className="bg-slate-50 border border-slate-300 rounded-lg px-2 py-1 font-bold text-slate-800"
+                        >
+                          <option value="退勤済">退勤済（通常出勤）</option>
+                          <option value="出勤中">出勤中</option>
+                          <option value="欠勤">欠勤</option>
+                          <option value="有給休暇">有給休暇</option>
+                          <option value="公休">公休</option>
+                        </select>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleApplyBulkFillToSelected}
+                        className="ml-auto px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-black rounded-lg shadow-2xs transition cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        チェックした {bulkSelectedDates.length}日に一括反映
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse min-w-[1050px]">
                     <thead>
                       <tr className="bg-slate-100/70 border-b border-slate-200 text-xs font-black text-slate-600 uppercase tracking-wider">
+                        {isBulkEditMode && (
+                          <th className="p-3 text-center w-10">
+                            <input
+                              type="checkbox"
+                              checked={selectedUserRows.length > 0 && bulkSelectedDates.length === selectedUserRows.length}
+                              onChange={e => {
+                                if (e.target.checked) {
+                                  setBulkSelectedDates(selectedUserRows.map((r: any) => r.dateStr));
+                                } else {
+                                  setBulkSelectedDates([]);
+                                }
+                              }}
+                              className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                              title="全日程を選択/解除"
+                            />
+                          </th>
+                        )}
                         <th className="p-3.5 min-w-[120px] whitespace-nowrap">日付</th>
                         <th className="p-3.5 min-w-[140px] whitespace-nowrap">出勤打刻</th>
                         <th className="p-3.5 min-w-[140px] whitespace-nowrap">退勤打刻</th>
                         <th className="p-3.5 text-center min-w-[90px] whitespace-nowrap">休憩</th>
-                        <th className="p-3.5 text-right min-w-[100px] whitespace-nowrap">実働時間</th>
-                        <th className="p-3.5 text-right min-w-[100px] whitespace-nowrap">残業時間</th>
-                        <th className="p-3.5 min-w-[220px]">事由・申請・備考</th>
-                        <th className="p-3.5 text-center min-w-[140px] whitespace-nowrap">操作</th>
+                        <th className="p-3.5 text-right min-w-[100px] whitespace-nowrap">{isBulkEditMode ? '区分' : '実働時間'}</th>
+                        {!isBulkEditMode && <th className="p-3.5 text-right min-w-[100px] whitespace-nowrap">残業時間</th>}
+                        <th className="p-3.5 min-w-[220px]">{isBulkEditMode ? '備考（インライン編集）' : '事由・申請・備考'}</th>
+                        {!isBulkEditMode && <th className="p-3.5 text-center min-w-[140px] whitespace-nowrap">操作</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-sm">
@@ -1655,8 +2032,11 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
                         let dateColorClass = "text-slate-900";
                         let rowBgClass = "hover:bg-blue-50/20";
                         const hasPending = (row.pendingRequests && row.pendingRequests.length > 0) || !!row.dayShiftData;
+                        const draft = bulkDrafts[row.dateStr];
 
-                        if (hasPending) {
+                        if (isBulkEditMode && draft?.dirty) {
+                          rowBgClass = "bg-blue-50/70 border-l-4 border-l-blue-500";
+                        } else if (hasPending) {
                           rowBgClass = "bg-amber-50/60 hover:bg-amber-100/60 border-l-4 border-l-amber-500";
                         } else if (row.dayOfWeek === 0) {
                           dateColorClass = "text-red-500 font-bold";
@@ -1664,6 +2044,84 @@ export const MonthlyAttendanceManagement: React.FC<MonthlyAttendanceManagementPr
                         } else if (row.dayOfWeek === 6) {
                           dateColorClass = "text-blue-500 font-bold";
                           rowBgClass = "bg-blue-50/20 hover:bg-blue-50/40";
+                        }
+
+                        if (isBulkEditMode) {
+                          const isChecked = bulkSelectedDates.includes(row.dateStr);
+                          return (
+                            <tr key={row.dateStr} className={`transition-colors ${rowBgClass}`}>
+                              <td className="p-2.5 text-center">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={e => {
+                                    if (e.target.checked) {
+                                      setBulkSelectedDates(prev => [...prev, row.dateStr]);
+                                    } else {
+                                      setBulkSelectedDates(prev => prev.filter(d => d !== row.dateStr));
+                                    }
+                                  }}
+                                  className="w-4 h-4 rounded accent-blue-600 cursor-pointer"
+                                />
+                              </td>
+                              <td className={`p-2.5 whitespace-nowrap text-xs ${dateColorClass}`}>
+                                <div className="flex items-center gap-1.5">
+                                  <span>{String((row as any).monthNum || (currentMonth.getMonth() + 1)).padStart(2, '0')}/{row.day.toString().padStart(2, '0')} ({row.dayOfWeekStr})</span>
+                                  {draft?.dirty && (
+                                    <span className="text-[9px] font-black bg-blue-600 text-white px-1.5 py-0.2 rounded-full">変更</span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="p-2">
+                                <input
+                                  type="time"
+                                  value={draft?.checkIn || ''}
+                                  onChange={e => updateBulkDraftRow(row.dateStr, { checkIn: e.target.value })}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-bold text-xs text-slate-800 focus:ring-2 focus:ring-blue-400"
+                                />
+                              </td>
+                              <td className="p-2">
+                                <input
+                                  type="time"
+                                  value={draft?.checkOut || ''}
+                                  onChange={e => updateBulkDraftRow(row.dateStr, { checkOut: e.target.value })}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-mono font-bold text-xs text-slate-800 focus:ring-2 focus:ring-blue-400"
+                                />
+                              </td>
+                              <td className="p-2 text-center">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="240"
+                                  value={draft?.breakMinutes ?? '60'}
+                                  onChange={e => updateBulkDraftRow(row.dateStr, { breakMinutes: e.target.value })}
+                                  className="w-16 bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-bold text-xs text-center text-slate-800 focus:ring-2 focus:ring-blue-400"
+                                />
+                              </td>
+                              <td className="p-2">
+                                <select
+                                  value={draft?.status || '退勤済'}
+                                  onChange={e => updateBulkDraftRow(row.dateStr, { status: e.target.value })}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2 py-1.5 font-bold text-xs text-slate-800 focus:ring-2 focus:ring-blue-400"
+                                >
+                                  <option value="退勤済">退勤済</option>
+                                  <option value="出勤中">出勤中</option>
+                                  <option value="欠勤">欠勤</option>
+                                  <option value="有給休暇">有給休暇</option>
+                                  <option value="公休">公休</option>
+                                </select>
+                              </td>
+                              <td className="p-2">
+                                <input
+                                  type="text"
+                                  value={draft?.note || ''}
+                                  placeholder="備考を入力..."
+                                  onChange={e => updateBulkDraftRow(row.dateStr, { note: e.target.value })}
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs text-slate-700 focus:ring-2 focus:ring-blue-400"
+                                />
+                              </td>
+                            </tr>
+                          );
                         }
 
                         return (

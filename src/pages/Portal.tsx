@@ -3,10 +3,10 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { 
   Clock, CalendarDays, LayoutDashboard, ChevronRight, DollarSign, LogOut, 
-  UserCheck, Building2, Sparkles, Bell, Edit3, HelpCircle, QrCode, Printer 
+  UserCheck, Building2, Bell, Edit3, HelpCircle, QrCode, Printer 
 } from 'lucide-react';
 import { fetchAnnouncements, type AnnouncementItem } from '../lib/announcements';
-import { fetchRevisionContracts, type RevisionContractDoc } from '../lib/revisionContracts';
+import { fetchRevisionContracts } from '../lib/revisionContracts';
 import { purgeTenantLocalStorageCache } from '../lib/tenantCache';
 import { StaffInviteModal } from '../components/StaffInviteModal';
 import { RAKUMARU_OFFICIAL_LINE_CONSTANTS } from '../lib/lineMessaging';
@@ -25,7 +25,7 @@ export default function Portal() {
   const [loading, setLoading] = useState(true);
   const [userData, setUserData] = useState<UserData | null>(null);
   const [announcements, setAnnouncements] = useState<AnnouncementItem[]>([]);
-  const [pendingContractDoc, setPendingContractDoc] = useState<RevisionContractDoc | null>(null);
+  const [appBadges, setAppBadges] = useState<Record<string, { count: number; label: string }>>({});
   const [isStaffInviteModalOpen, setIsStaffInviteModalOpen] = useState(false);
   const [companyName, setCompanyName] = useState<string>('自社');
 
@@ -81,9 +81,84 @@ export default function Portal() {
           setCompanyName('自社');
         }
 
-        const contracts = await fetchRevisionContracts(data.tenant_id);
-        const pending = contracts.find(c => (c.user_id === user.id || c.user_name === data.name) && c.status === 'pending_signature');
-        setPendingContractDoc(pending || null);
+        // 🔔 各アプリ右上のLINE風通知バッジ件数を実DBから並列集計（テナント完全分離）
+        const isAdminRole = data.role === 'admin' || data.role === 'superadmin';
+        const nextBadges: Record<string, { count: number; label: string }> = {};
+
+        try {
+          const [contracts, leaveRes, onbRes, docReqRes] = await Promise.all([
+            fetchRevisionContracts(data.tenant_id).catch(() => []),
+            supabase
+              .from('leave_requests')
+              .select('id, user_id, type, status')
+              .eq('tenant_id', data.tenant_id),
+            supabase
+              .from('employee_onboarding_profiles')
+              .select('id, user_id, status')
+              .eq('tenant_id', data.tenant_id),
+            supabase
+              .from('employee_document_requests')
+              .select('id, user_id, status')
+              .eq('tenant_id', data.tenant_id)
+          ]);
+
+          const leaveRows = leaveRes.data || [];
+          const onbRows = onbRes.data || [];
+          const docReqRows = docReqRes.data || [];
+
+          if (isAdminRole) {
+            // 1. 勤怠・有給管理：未承認の有給・休暇・打刻修正申請
+            const pendingKintai = leaveRows.filter(
+              (r: any) => r.type !== 'シフト希望' && (r.status === '申請中' || r.status === 'pending')
+            ).length;
+            if (pendingKintai > 0) {
+              nextBadges.kintai = { count: pendingKintai, label: `申請の承認待ち ${pendingKintai}件` };
+            }
+
+            // 2. シフト管理：未処理のシフト希望提出
+            const pendingShifts = leaveRows.filter(
+              (r: any) => r.type === 'シフト希望' && (r.status === '申請中' || r.status === 'pending')
+            ).length;
+            if (pendingShifts > 0) {
+              nextBadges.shift = { count: pendingShifts, label: `シフト希望提出 ${pendingShifts}件` };
+            }
+
+            // 3. 給与計算・明細：未押印の労働条件通知書
+            const pendingContractsAll = contracts.filter(c => c.status === 'pending_signature').length;
+            if (pendingContractsAll > 0) {
+              nextBadges.payroll = { count: pendingContractsAll, label: `通知書の押印待ち ${pendingContractsAll}件` };
+            }
+
+            // 4. 入退社・労務手続き：提出済み確認待ち + 書類申請待ち
+            const submittedOnb = onbRows.filter((o: any) => o.status === 'submitted').length;
+            const pendingDocReqs = docReqRows.filter((d: any) => d.status === 'pending' || d.status === '申請中').length;
+            const onboardingTotal = submittedOnb + pendingDocReqs;
+            if (onboardingTotal > 0) {
+              nextBadges.onboarding = { count: onboardingTotal, label: `確認・書類対応待ち ${onboardingTotal}件` };
+            }
+          } else {
+            // 従業員向け通知バッジ
+            // 1. 給与計算・明細：自分宛の未押印労働条件通知書
+            const myPendingContracts = contracts.filter(
+              c => (c.user_id === user.id || c.user_name === data.name) && c.status === 'pending_signature'
+            ).length;
+            if (myPendingContracts > 0) {
+              nextBadges.payroll = { count: myPendingContracts, label: `労働条件通知書 押印待ち ${myPendingContracts}件` };
+            }
+
+            // 2. 入退社・労務手続き：未提出の入社手続き
+            const myPendingOnb = onbRows.filter(
+              (o: any) => o.user_id === user.id && (o.status === 'pending' || o.status === 'in_progress')
+            ).length;
+            if (myPendingOnb > 0) {
+              nextBadges.onboarding = { count: myPendingOnb, label: `手続きの入力・提出待ち` };
+            }
+          }
+        } catch (badgeErr) {
+          console.warn('Portal notification badge aggregation warning:', badgeErr);
+        }
+
+        setAppBadges(nextBadges);
       }
     } catch (err) {
       console.error(err);
@@ -242,37 +317,6 @@ export default function Portal() {
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-6 py-8 sm:py-12 space-y-8">
-        
-        {/* 🔔 労働条件通知書（賃金改定版）電子押印依頼バナー */}
-        {pendingContractDoc && (
-          <div className="bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white p-5 rounded-3xl shadow-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-2 border-amber-300">
-            <div className="flex items-center gap-3.5">
-              <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur-md flex items-center justify-center text-2xl shrink-0">
-                🔔
-              </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="font-black text-base tracking-tight">
-                    【重要】給与改定に伴う『労働条件通知書』が届いています
-                  </h3>
-                  <span className="bg-white text-orange-700 text-[10px] font-black px-2 py-0.5 rounded-full shadow-2xs">
-                    電子押印待ち
-                  </span>
-                </div>
-                <p className="text-xs text-amber-100 mt-0.5">
-                  {pendingContractDoc.applied_year_month}分給与改定（新基本給: ¥{pendingContractDoc.base_salary.toLocaleString()}）の内容をご確認の上、電子同意・押印を行ってください。
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => navigateWithTenant('/payroll/user')}
-              className="px-5 py-2.5 bg-white text-orange-700 hover:bg-orange-50 rounded-2xl font-black text-xs transition shadow-md cursor-pointer shrink-0 flex items-center justify-center gap-2 whitespace-nowrap"
-            >
-              <Sparkles className="w-4 h-4 text-orange-600 shrink-0" />
-              <span>Web給与明細で確認・押印</span>
-            </button>
-          </div>
-        )}
 
         {/* 💬 公式LINE スタッフ連携・店舗案内センター（特等席プレミアムカード） */}
         <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-teal-950 border-2 border-emerald-500/80 rounded-3xl p-5 sm:p-6 shadow-xl text-white relative overflow-hidden animate-fade-in-up">
@@ -351,36 +395,60 @@ export default function Portal() {
             if (app.id === 'onboarding') return true;
             if (app.id === 'support') return true;
             return false;
-          }).map((app, index) => (
-            <button
-              key={app.id}
-              onClick={() => navigateWithTenant(app.path)}
-              className={`
-                group text-left bg-white/80 backdrop-blur-md rounded-2xl p-8 border border-transparent shadow-sm 
-                transition-all duration-300 ease-out transform hover:-translate-y-1 hover:bg-white
-                flex flex-col h-full animate-fade-in-up ${app.hoverColor}
-              `}
-              style={{ animationDelay: `${index * 100}ms` }}
-            >
-              <div className="flex items-start justify-between w-full mb-6">
-                <div className={`relative p-4 rounded-2xl flex items-center justify-center overflow-hidden transition-transform duration-300 group-hover:scale-105 ${app.color}`}>
-                  <div className="absolute inset-0 bg-white/20 mix-blend-overlay"></div>
-                  <div className="relative z-10">{app.icon}</div>
+          }).map((app, index) => {
+            const badge = appBadges[app.id];
+            return (
+              <button
+                key={app.id}
+                onClick={() => navigateWithTenant(app.path)}
+                className={`
+                  relative group text-left bg-white/80 backdrop-blur-md rounded-2xl p-8 border shadow-sm 
+                  transition-all duration-300 ease-out transform hover:-translate-y-1 hover:bg-white
+                  flex flex-col h-full animate-fade-in-up cursor-pointer ${app.hoverColor}
+                  ${badge && badge.count > 0 ? 'border-rose-200 ring-1 ring-rose-100' : 'border-transparent'}
+                `}
+                style={{ animationDelay: `${index * 100}ms` }}
+              >
+                {/* 🔴 LINE風 通知件数バッジ（カード右上） */}
+                {badge && badge.count > 0 && (
+                  <span
+                    className="absolute -top-2.5 -right-2.5 z-20 min-w-[30px] h-[30px] px-2 rounded-full bg-gradient-to-br from-rose-500 to-red-600 text-white text-xs font-black flex items-center justify-center shadow-lg shadow-red-500/40 ring-4 ring-white animate-bounce"
+                    style={{ animationDuration: '2.4s' }}
+                    title={badge.label}
+                  >
+                    {badge.count > 99 ? '99+' : badge.count}
+                  </span>
+                )}
+
+                <div className="flex items-start justify-between w-full mb-6">
+                  <div className={`relative p-4 rounded-2xl flex items-center justify-center overflow-hidden transition-transform duration-300 group-hover:scale-105 ${app.color}`}>
+                    <div className="absolute inset-0 bg-white/20 mix-blend-overlay"></div>
+                    <div className="relative z-10">{app.icon}</div>
+                  </div>
+                  <div className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center group-hover:bg-blue-50 group-hover:scale-110 transition-all duration-300 shadow-sm border border-gray-100 group-hover:border-blue-100">
+                    <ChevronRight className="w-5 h-5 text-gray-400 group-hover:text-blue-500 transition-colors" />
+                  </div>
                 </div>
-                <div className="w-10 h-10 rounded-full bg-gray-50 flex items-center justify-center group-hover:bg-blue-50 group-hover:scale-110 transition-all duration-300 shadow-sm border border-gray-100 group-hover:border-blue-100">
-                  <ChevronRight className="w-5 h-5 text-gray-400 group-hover:text-blue-500 transition-colors" />
-                </div>
-              </div>
-              
-              <h3 className="text-2xl font-bold text-gray-800 mb-3 group-hover:text-blue-700 transition-colors">
-                {app.title}
-              </h3>
-              
-              <p className="text-gray-500 leading-relaxed flex-1">
-                {app.description}
-              </p>
-            </button>
-          ))}
+                
+                <h3 className="text-2xl font-bold text-gray-800 mb-3 group-hover:text-blue-700 transition-colors">
+                  {app.title}
+                </h3>
+                
+                <p className="text-gray-500 leading-relaxed flex-1">
+                  {app.description}
+                </p>
+
+                {badge && badge.count > 0 && (
+                  <div className="mt-4 pt-3 border-t border-rose-100 flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-black text-rose-700 bg-rose-50 border border-rose-200 px-2.5 py-1 rounded-full whitespace-nowrap">
+                      <Bell className="w-3 h-3 text-rose-600 shrink-0" />
+                      <span>{badge.label}</span>
+                    </span>
+                  </div>
+                )}
+              </button>
+            );
+          })}
         </div>
         
         {/* 📢 社内お知らせ掲示板 */}

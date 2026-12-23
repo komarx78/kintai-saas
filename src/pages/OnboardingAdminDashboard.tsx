@@ -3799,12 +3799,14 @@ export default function OnboardingAdminDashboard() {
                                 </span>
                               ) : null}
                               {(emp.resident_tax_monthly || (emp.resident_tax_details && Object.keys(emp.resident_tax_details).length > 0)) ? (
-                                <span className="bg-slate-100 text-slate-700 font-bold px-1 py-0.2 rounded border border-slate-200 whitespace-nowrap" title={
+                                <span className="bg-slate-100 text-slate-700 font-bold px-1.5 py-0.2 rounded border border-slate-200 whitespace-nowrap" title={
                                   emp.resident_tax_details && Object.keys(emp.resident_tax_details).length > 0
-                                    ? `月別設定 (年¥${Object.values(emp.resident_tax_details).reduce((a, b) => a + Number(b), 0).toLocaleString()})`
+                                    ? `6月: ¥${Number(emp.resident_tax_details['6'] || 0).toLocaleString()} / 7〜5月: ¥${Number(emp.resident_tax_details['7'] || 0).toLocaleString()} (年¥${Object.values(emp.resident_tax_details).reduce((a, b) => a + Number(b), 0).toLocaleString()})`
                                     : `¥${emp.resident_tax_monthly?.toLocaleString()}`
                                 }>
-                                  住民税: {emp.resident_tax_details && Object.keys(emp.resident_tax_details).length > 0 ? '月別設定' : `¥${emp.resident_tax_monthly?.toLocaleString()}`}
+                                  住民税: {emp.resident_tax_details && Object.keys(emp.resident_tax_details).length > 0
+                                    ? `6月¥${Number(emp.resident_tax_details['6'] || 0).toLocaleString()} / 7-5月¥${Number(emp.resident_tax_details['7'] || 0).toLocaleString()}`
+                                    : `¥${emp.resident_tax_monthly?.toLocaleString()}`}
                                 </span>
                               ) : null}
                             </div>
@@ -6273,6 +6275,101 @@ export default function OnboardingAdminDashboard() {
                       </span>
                     </div>
                   </div>
+
+                  {/* ✨ かんたん設定（6月分 ＆ 7月〜翌5月分 の2枠入力） */}
+                  {(() => {
+                    const details = editModal.data?.resident_tax_details;
+                    const hasDetails = details && typeof details === 'object' && Object.keys(details).length > 0;
+                    const juneVal = hasDetails ? (details['6'] ?? 0) : (editModal.data?.resident_tax_monthly ?? 0);
+                    const julToMayVal = hasDetails ? (details['7'] ?? 0) : (editModal.data?.resident_tax_monthly ?? 0);
+
+                    const applyJuneAndJulToMay = (newJune: number, newJulToMay: number) => {
+                      const newDetails: Record<string, number> = {
+                        '6': newJune,
+                        '7': newJulToMay,
+                        '8': newJulToMay,
+                        '9': newJulToMay,
+                        '10': newJulToMay,
+                        '11': newJulToMay,
+                        '12': newJulToMay,
+                        '1': newJulToMay,
+                        '2': newJulToMay,
+                        '3': newJulToMay,
+                        '4': newJulToMay,
+                        '5': newJulToMay
+                      };
+                      setEditModal({
+                        ...editModal,
+                        data: {
+                          ...editModal.data!,
+                          resident_tax_monthly: newJulToMay > 0 ? newJulToMay : newJune,
+                          resident_tax_details: newDetails
+                        }
+                      });
+                    };
+
+                    return (
+                      <div className="p-3 bg-gradient-to-r from-amber-50/80 via-indigo-50/50 to-blue-50/60 rounded-xl border-2 border-indigo-200 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-black text-indigo-950 flex items-center gap-1.5">
+                            <span>✨ かんたん設定（6月分 ＆ 7月〜翌5月分）</span>
+                            <span className="text-[9px] bg-indigo-600 text-white px-1.5 py-0.5 rounded-full font-bold whitespace-nowrap">
+                              2枠入力で12ヶ月自動反映
+                            </span>
+                          </span>
+                          <span className="text-[10px] text-slate-500 font-medium">
+                            ※ 決定通知書の「6月分」と「7月以降」を入力するだけで完了します
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div className="bg-white p-2.5 rounded-xl border border-amber-300 shadow-2xs">
+                            <label className="text-[10px] font-black text-amber-800 flex items-center justify-between mb-1">
+                              <span>6月分（端数調整月）</span>
+                              <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.2 rounded">初回1ヶ月</span>
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-bold text-slate-400">¥</span>
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="例: 14500"
+                                value={juneVal === 0 ? '' : juneVal}
+                                onChange={e => {
+                                  const v = e.target.value === '' ? 0 : (parseInt(e.target.value, 10) || 0);
+                                  applyJuneAndJulToMay(v, julToMayVal);
+                                }}
+                                className="w-full bg-amber-50/30 border border-amber-300 rounded-lg px-2.5 py-1.5 font-black text-sm text-slate-900 focus:ring-2 focus:ring-amber-400"
+                              />
+                              <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">円</span>
+                            </div>
+                          </div>
+
+                          <div className="bg-white p-2.5 rounded-xl border border-indigo-300 shadow-2xs">
+                            <label className="text-[10px] font-black text-indigo-800 flex items-center justify-between mb-1">
+                              <span>7月〜翌5月分（毎月同額）</span>
+                              <span className="text-[9px] bg-indigo-100 text-indigo-800 px-1.5 py-0.2 rounded">11ヶ月分に自動反映</span>
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-xs font-bold text-slate-400">¥</span>
+                              <input
+                                type="number"
+                                min="0"
+                                placeholder="例: 14000"
+                                value={julToMayVal === 0 ? '' : julToMayVal}
+                                onChange={e => {
+                                  const v = e.target.value === '' ? 0 : (parseInt(e.target.value, 10) || 0);
+                                  applyJuneAndJulToMay(juneVal, v);
+                                }}
+                                className="w-full bg-indigo-50/30 border border-indigo-300 rounded-lg px-2.5 py-1.5 font-black text-sm text-slate-900 focus:ring-2 focus:ring-indigo-400"
+                              />
+                              <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">円 / 月</span>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* ⚡ 一括反映バー（◯月以降同額） */}
                   <div className="p-2 bg-indigo-50/50 rounded-lg border border-indigo-100 flex flex-wrap items-center justify-between gap-2 text-xs">

@@ -885,6 +885,11 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         contractTpl.payment_day_text || '当月25日（金融機関振込）'
       );
 
+      const resolvedDeductionSettings =
+        setRow?.deduction_settings ||
+        tData?.payroll_common_settings?.deduction_settings ||
+        undefined;
+
       if (setRow) {
         setPayrollSettings({
           closing_day: setRow.closing_day || parsedFromContract.closing_day || 'end_of_month',
@@ -895,7 +900,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           health_insurance_rate: Number((prefRateData.healthRate / 2).toFixed(5)),
           nursing_insurance_rate: setRow.nursing_insurance_rate ?? 0.008,
           pension_insurance_rate: setRow.pension_insurance_rate ?? 0.0915,
-          rounding_method: setRow.rounding_method || 'floor'
+          rounding_method: setRow.rounding_method || 'floor',
+          deduction_settings: resolvedDeductionSettings
         });
       } else {
         setPayrollSettings(prev => ({
@@ -904,7 +910,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           payment_month: parsedFromContract.payment_month || 'current',
           payment_day: parsedFromContract.payment_day || '25',
           prefecture_code: activePrefCode,
-          health_insurance_rate: Number((prefRateData.healthRate / 2).toFixed(5))
+          health_insurance_rate: Number((prefRateData.healthRate / 2).toFixed(5)),
+          deduction_settings: resolvedDeductionSettings
         }));
       }
 
@@ -1334,7 +1341,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         health_insurance_rate: Number((prefRateDataLatest.healthRate / 2).toFixed(5)),
         nursing_insurance_rate: setRow?.nursing_insurance_rate ?? 0.008,
         pension_insurance_rate: setRow?.pension_insurance_rate ?? 0.0915,
-        rounding_method: 'floor',
+        rounding_method: setRow?.rounding_method || 'floor',
+        deduction_settings: resolvedDeductionSettings,
         target_month: currentMonth.getMonth() + 1,
         target_year: currentMonth.getFullYear(),
         year_month: currentYearMonth
