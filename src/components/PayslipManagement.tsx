@@ -82,6 +82,11 @@ export interface Payslip {
   housing_allowance: number;
   family_allowance?: number;
   special_allowance: number;
+  paid_leave_allowance?: number;
+  prorated_applied?: boolean;
+  proration_note?: string;
+  custom_earnings?: Record<string, number>;
+  custom_deductions?: Record<string, number>;
   absence_deduction?: number;
   late_early_deduction?: number;
   total_earnings: number;
@@ -592,6 +597,9 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
       midnight_hours: Number(payload.midnight_hours || 0),
       holiday_hours: Number(payload.holiday_hours || 0),
       paid_leave_days: Number(payload.paid_leave_days || 0),
+      paid_leave_remaining: payload.paid_leave_remaining !== undefined && payload.paid_leave_remaining !== null
+        ? Number(payload.paid_leave_remaining)
+        : undefined,
       absence_days: Number(payload.absence_days || 0),
       late_early_hours: Number(payload.late_early_hours || 0),
       base_salary: Math.round(payload.base_salary || 0),
@@ -605,6 +613,10 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
       family_allowance: Math.round(payload.family_allowance || 0),
       commuting_allowance: Math.round(payload.commuting_allowance || 0),
       special_allowance: Math.round(payload.special_allowance || 0),
+      paid_leave_allowance: Math.round(payload.paid_leave_allowance || 0),
+      prorated_applied: Boolean(payload.prorated_applied),
+      custom_earnings: payload.custom_earnings || {},
+      custom_deductions: payload.custom_deductions || {},
       absence_deduction: Math.round(payload.absence_deduction || 0),
       late_early_deduction: Math.round(payload.late_early_deduction || 0),
       total_earnings: Math.round(payload.total_earnings || 0),
@@ -630,6 +642,11 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
     const { 
       salary_type, 
       hourly_wage, 
+      paid_leave_remaining,
+      paid_leave_allowance,
+      prorated_applied,
+      custom_earnings,
+      custom_deductions,
       absence_deduction, 
       late_early_deduction, 
       special_allowance, 
@@ -710,13 +727,60 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
     }
   };
 
+  // 明細個別編集モーダル内：入力した日数・時間から金額・保険・税金を0秒自動再計算
+  const handleAutoRecalcInEditModal = () => {
+    const d = editModal.data;
+    const prof = payrollProfiles[d.user_id] || getInitialProfile(tenantId || '', d.user_id);
+    const activePref = payrollSettings.prefecture_code || tenantInfo?.prefecture_code || '25';
+    const [yStr, mStr] = (d.year_month || currentYearMonth).split('-');
+    const calc = calculatePayroll(
+      {
+        ...prof,
+        salary_type: prof.salary_type || d.salary_type || 'monthly',
+        hourly_wage: prof.hourly_wage || d.hourly_wage || 0,
+        special_allowance: Number(d.special_allowance || 0),
+        custom_earnings: d.custom_earnings || {},
+        custom_deductions: d.custom_deductions || {}
+      },
+      {
+        work_days: Number(d.work_days || 0),
+        actual_hours: Number(d.actual_hours || 0),
+        overtime_hours: Number(d.overtime_hours || 0),
+        midnight_hours: Number(d.midnight_hours || 0),
+        holiday_hours: Number(d.holiday_hours || 0),
+        paid_leave_days: Number(d.paid_leave_days || 0),
+        absence_days: Number(d.absence_days || 0),
+        late_early_hours: Number(d.late_early_hours || 0)
+      },
+      {
+        ...payrollSettings,
+        prefecture_code: activePref,
+        target_year: parseInt(yStr, 10) || currentMonth.getFullYear(),
+        target_month: parseInt(mStr, 10) || (currentMonth.getMonth() + 1),
+        year_month: d.year_month || currentYearMonth
+      }
+    );
+
+    setEditModal(prev => ({
+      ...prev,
+      data: {
+        ...prev.data,
+        ...calc,
+        special_allowance: Number(d.special_allowance || 0),
+        paid_leave_remaining: prev.data.paid_leave_remaining
+      }
+    }));
+  };
+
   // 明細の個別編集保存
   const handleSaveEditedPayslip = async (data: Payslip) => {
     if (!tenantId) return;
     setIsSaving(true);
     try {
+      const customEarnTotal = Object.values(data.custom_earnings || {}).reduce((s, v) => s + (Number(v) || 0), 0);
       const totalEarnings = Math.max(0, 
         (data.base_salary || 0) + 
+        (data.paid_leave_allowance || 0) +
         (data.overtime_allowance || 0) + 
         (data.midnight_allowance || 0) + 
         (data.holiday_allowance || 0) + 
@@ -725,7 +789,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         (data.housing_allowance || 0) + 
         (data.family_allowance || 0) + 
         (data.commuting_allowance || 0) + 
-        (data.special_allowance || 0) - 
+        (data.special_allowance || 0) +
+        customEarnTotal - 
         (data.absence_deduction || 0) - 
         (data.late_early_deduction || 0)
       );
@@ -1126,7 +1191,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           employment_insurance_enabled: onb?.employment_insurance_joined ?? pay?.employment_insurance_enabled ?? localBackup?.employment_insurance_joined ?? true,
           resident_tax_monthly: pay?.resident_tax_monthly ?? onb?.resident_tax_monthly ?? localBackup?.resident_tax_monthly ?? 0,
           resident_tax_details: pay?.resident_tax_details ?? onb?.resident_tax_details ?? localBackup?.resident_tax_details ?? {},
-          tax_bracket: pay?.tax_bracket || 'kou',
+          tax_bracket: pay?.tax_bracket || localPayProfile?.tax_bracket || localBackup?.tax_bracket || 'kou',
+          scheduled_daily_hours: Number(pay?.scheduled_daily_hours ?? localPayProfile?.scheduled_daily_hours ?? onb?.scheduled_daily_hours ?? localBackup?.scheduled_daily_hours ?? 8) || 8,
           bank_name: bName,
           branch_name: brName,
           account_type: accType,
@@ -1465,10 +1531,56 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         const realHolidayHoursVal = Number(realHolidayHours.toFixed(1));
         const realPaidLeaveDays = calculateUsedPaidLeaveDaysInPeriod(empReqs, monthStartDate, monthEndDate);
 
-        // 【勤怠SSOT絶対原則】：実際の打刻データ・確定シフト・承認済み休暇申請から正確に集計
+        // 有給残日数（今年度付与分 + 前年度繰越分 - 累計消化日数【有給台帳と100%完全一致】）
+        const userAllReqs = allLeaveReqs.filter(r => r.user_id === u.id);
+        const userTotalUsed = calculateUsedPaidLeaveDaysInPeriod(userAllReqs);
+
+        const curBal = Number(u.paid_leave_balance || 0);
+        const carryBal = Number(u.paid_leave_carryover || 0);
+        const hasLeaveData = (u.paid_leave_balance !== undefined && u.paid_leave_balance !== null) || 
+                             (u.paid_leave_carryover !== undefined && u.paid_leave_carryover !== null);
+        const userTotalGranted = hasLeaveData ? (curBal + carryBal) : 0;
+        const userTotalLeaveBal = Math.max(0, userTotalGranted - userTotalUsed);
+
+        // 🛡️ 1. 確定公開済み（status === 'published'）の明細は確定SSOTとして保護し、勝手に再計算上書きしない
+        if (existingSlip && existingSlip.status === 'published') {
+          return {
+            ...existingSlip,
+            tenant_id: tenantId,
+            user_id: u.id,
+            year_month: currentYearMonth,
+            salary_type: existingSlip.salary_type || prof?.salary_type || 'monthly',
+            hourly_wage: existingSlip.hourly_wage ?? prof?.hourly_wage ?? 0,
+            paid_leave_remaining: existingSlip.paid_leave_remaining !== undefined && existingSlip.paid_leave_remaining !== null
+              ? Number(existingSlip.paid_leave_remaining)
+              : userTotalLeaveBal,
+            user: u
+          };
+        }
+
+        // 🛡️ 2. タイムカード打刻が0件のとき、既に「一括入力」や「個別編集」で保存済みの日数・時間があれば先祖返り（0リセット）を遮断して引き継ぐ
+        const hasRealPunches = empAtt.length > 0;
+        const hasSavedManualAttendance = !hasRealPunches && existingSlip && (
+          Number(existingSlip.work_days || 0) > 0 ||
+          Number(existingSlip.actual_hours || 0) > 0 ||
+          Number(existingSlip.overtime_hours || 0) > 0 ||
+          Number(existingSlip.midnight_hours || 0) > 0 ||
+          Number(existingSlip.holiday_hours || 0) > 0 ||
+          Number(existingSlip.paid_leave_days || 0) > 0 ||
+          Number(existingSlip.late_early_hours || 0) > 0
+        );
+
         const isMonthlyProf = prof?.salary_type === 'monthly' || (!prof?.salary_type && u.employment_type !== 'part-time');
-        const effectiveWorkDays = realWorkDays;
-        const effectiveLeaveDays = realPaidLeaveDays;
+        const effectiveWorkDays = hasSavedManualAttendance ? Number(existingSlip.work_days || 0) : realWorkDays;
+        const effectiveActualHours = hasSavedManualAttendance ? Number(existingSlip.actual_hours || 0) : realActualHours;
+        const effectiveOvertimeHours = hasSavedManualAttendance ? Number(existingSlip.overtime_hours || 0) : realOvertimeHours;
+        const effectiveMidnightHours = hasSavedManualAttendance ? Number(existingSlip.midnight_hours || 0) : realMidnightHours;
+        const effectiveHolidayHours = hasSavedManualAttendance ? Number(existingSlip.holiday_hours || 0) : realHolidayHoursVal;
+        const effectiveLeaveDays = hasSavedManualAttendance
+          ? (Number(existingSlip.paid_leave_days || 0) || realPaidLeaveDays)
+          : realPaidLeaveDays;
+        const effectiveLateEarlyHours = hasSavedManualAttendance ? Number(existingSlip.late_early_hours || 0) : realLateEarlyHours;
+
         const autoDetectedAbsenceDays = calculateAutoDetectedAbsenceDays({
           startDateStr: monthStartDate,
           endDateStr: monthEndDate,
@@ -1488,35 +1600,53 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
 
         const attSummary: AttendanceSummary = {
           work_days: effectiveWorkDays,
-          actual_hours: realActualHours,
-          overtime_hours: realOvertimeHours,
-          midnight_hours: realMidnightHours,
-          holiday_hours: realHolidayHoursVal,
+          actual_hours: effectiveActualHours,
+          overtime_hours: effectiveOvertimeHours,
+          midnight_hours: effectiveMidnightHours,
+          holiday_hours: effectiveHolidayHours,
           paid_leave_days: effectiveLeaveDays,
           absence_days: defaultAbsenceDays,
-          late_early_hours: realLateEarlyHours
+          late_early_hours: effectiveLateEarlyHours
         };
 
-        // 大元労務マスタから最新の給与計算（個別基本給・各種手当＋生年月日の介護保険自動判定）を実行！
-        const calculated = calculatePayroll(prof, attSummary, latestPayrollSettings);
-
-        // 個別編集された特別手当・その他控除がある場合は引き継いで差引支給額を再調整
+        // 保存済みカスタム支給・控除・特別手当を引き継いで最新給与計算を実行
         const savedSpecialAllowance = Number(existingSlip?.special_allowance || 0);
-        const savedOtherDeductions = Number(existingSlip?.other_deductions || 0);
-        const adjustedTotalEarnings = Math.max(0, (calculated.total_earnings || 0) - (calculated.special_allowance || 0) + savedSpecialAllowance);
-        const adjustedTotalDeductions = (calculated.total_deductions || 0) - (calculated.other_deductions || 0) + savedOtherDeductions;
+        const savedCustomEarnings = existingSlip?.custom_earnings || prof?.custom_earnings || {};
+        const savedCustomDeductions = existingSlip?.custom_deductions || prof?.custom_deductions || {};
+
+        const calculated = calculatePayroll(
+          {
+            ...prof,
+            special_allowance: savedSpecialAllowance,
+            custom_earnings: savedCustomEarnings,
+            custom_deductions: savedCustomDeductions
+          },
+          attSummary,
+          latestPayrollSettings
+        );
+
+        // 個別編集されたその他控除・住民税（保存済みがあれば）を反映して差引支給額を調整
+        const savedCustomDedSum = Object.values(savedCustomDeductions).reduce((s: number, v: any) => s + (Number(v) || 0), 0);
+        const savedOtherDeductions = existingSlip?.other_deductions !== undefined && existingSlip?.other_deductions !== null
+          ? Math.max(Number(existingSlip.other_deductions), savedCustomDedSum)
+          : (calculated.other_deductions || 0);
+        const savedResidentTax = existingSlip && existingSlip.id && !String(existingSlip.id).startsWith('draft_') && existingSlip.resident_tax !== undefined && existingSlip.resident_tax !== null && calculated.total_earnings > 0
+          ? Number(existingSlip.resident_tax)
+          : (calculated.resident_tax || 0);
+
+        const adjustedTotalEarnings = Math.max(0, calculated.total_earnings || 0);
+        const adjustedTotalDeductions = adjustedTotalEarnings === 0
+          ? savedOtherDeductions
+          : (
+              (calculated.health_insurance || 0) +
+              (calculated.nursing_insurance || 0) +
+              (calculated.pension_insurance || 0) +
+              (calculated.employment_insurance || 0) +
+              (calculated.income_tax || 0) +
+              savedResidentTax +
+              savedOtherDeductions
+            );
         const adjustedNetSalary = Math.max(0, adjustedTotalEarnings - adjustedTotalDeductions);
-
-        // 有給残日数（今年度付与分 + 前年度繰越分 - 累計消化日数【有給台帳と100%完全一致】）
-        const userAllReqs = allLeaveReqs.filter(r => r.user_id === u.id);
-        const userTotalUsed = calculateUsedPaidLeaveDaysInPeriod(userAllReqs);
-
-        const curBal = Number(u.paid_leave_balance || 0);
-        const carryBal = Number(u.paid_leave_carryover || 0);
-        const hasLeaveData = (u.paid_leave_balance !== undefined && u.paid_leave_balance !== null) || 
-                             (u.paid_leave_carryover !== undefined && u.paid_leave_carryover !== null);
-        const userTotalGranted = hasLeaveData ? (curBal + carryBal) : 0;
-        const userTotalLeaveBal = Math.max(0, userTotalGranted - userTotalUsed);
 
         return {
           id: existingSlip?.id || `draft_${u.id}_${currentYearMonth}`,
@@ -1529,7 +1659,10 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
             : userTotalLeaveBal,
           ...calculated,
           special_allowance: savedSpecialAllowance,
+          resident_tax: savedResidentTax,
           other_deductions: savedOtherDeductions,
+          custom_earnings: savedCustomEarnings,
+          custom_deductions: savedCustomDeductions,
           total_earnings: adjustedTotalEarnings,
           total_deductions: adjustedTotalDeductions,
           net_salary: adjustedNetSalary,
@@ -1803,6 +1936,13 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         const empJoinDate = existingProf?.join_date || emp.join_date || localBackup?.join_date || null;
         const empResignationDate = existingProf?.resignation_date || emp.resignation_date || localBackup?.resignation_date || null;
 
+        const existingSlipForEmp = payslips.find(p => p.user_id === emp.id);
+        const hasPunchesOrShifts = empRecords.length > 0 || empShifts.length > 0;
+        const preserveManualAtt = !hasPunchesOrShifts && existingSlipForEmp && (
+          Number(existingSlipForEmp.work_days || 0) > 0 ||
+          Number(existingSlipForEmp.actual_hours || 0) > 0
+        );
+
         const profile: EmployeePayrollProfile = {
           tenant_id: tenantId,
           user_id: emp.id,
@@ -1813,6 +1953,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           qualification_allowance: existingProf?.qualification_allowance ?? 0,
           housing_allowance: existingProf?.housing_allowance ?? 0,
           family_allowance: existingProf?.family_allowance ?? 0,
+          special_allowance: Number(existingSlipForEmp?.special_allowance || 0),
           commuting_type: existingProf?.commuting_type || 'monthly',
           commuting_daily_amount: existingProf?.commuting_daily_amount ?? 0,
           commuting_allowance: existingProf?.commuting_allowance ?? 0,
@@ -1832,32 +1973,53 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           employment_insurance_enabled: existingProf?.employment_insurance_enabled ?? true,
           resident_tax_monthly: existingProf?.resident_tax_monthly ?? 0,
           resident_tax_details: existingProf?.resident_tax_details ?? {},
-          tax_bracket: existingProf?.tax_bracket || 'kou'
+          tax_bracket: existingProf?.tax_bracket || 'kou',
+          scheduled_daily_hours: existingProf?.scheduled_daily_hours ?? 8,
+          custom_earnings: existingSlipForEmp?.custom_earnings || existingProf?.custom_earnings || {},
+          custom_deductions: existingSlipForEmp?.custom_deductions || existingProf?.custom_deductions || {}
         };
 
         const isMonthlyEmp = profile.salary_type === 'monthly';
+        const finalWorkDays = preserveManualAtt ? Number(existingSlipForEmp!.work_days || 0) : workDays;
+        const finalActualHours = preserveManualAtt
+          ? Number(existingSlipForEmp!.actual_hours || 0)
+          : (actualMins > 0 ? Number((actualMins / 60).toFixed(1)) : 0);
+        const finalOvertimeHours = preserveManualAtt
+          ? Number(existingSlipForEmp!.overtime_hours || 0)
+          : Number((overtimeMins / 60).toFixed(1));
+        const finalMidnightHours = preserveManualAtt
+          ? Number(existingSlipForEmp!.midnight_hours || 0)
+          : Number((midnightMins / 60).toFixed(1));
+        const finalHolidayHours = preserveManualAtt
+          ? Number(existingSlipForEmp!.holiday_hours || 0)
+          : Number(holidayHours.toFixed(1));
+        const finalPaidLeaveDays = preserveManualAtt
+          ? (Number(existingSlipForEmp!.paid_leave_days || 0) || paidLeaveDays)
+          : paidLeaveDays;
+
         const empAllPeriodReqs = requests.filter(r => r.user_id === emp.id);
         const autoAbsenceDays = calculateAutoDetectedAbsenceDays({
           startDateStr: startDate,
           endDateStr: endDate,
           isMonthly: isMonthlyEmp,
-          realWorkDays: workDays,
+          realWorkDays: finalWorkDays,
           empAttendanceRecords: empRecords,
           empLeaveRequests: empAllPeriodReqs,
           empShifts: empShifts,
           joinDate: empJoinDate,
           resignationDate: empResignationDate,
+          manualAbsenceDays: existingSlipForEmp?.absence_days,
           companyCalendarSettings: tenantInfo?.work_calendar_settings
         });
 
-        // 実打刻データを100%忠実に反映（打刻が0件なら0日・0時間とする）
+        // 実打刻データを100%忠実に反映（打刻・シフト0件で手入力済みの場合は手入力日数・時間を保護）
         const attSummary: AttendanceSummary = {
-          work_days: workDays,
-          actual_hours: actualMins > 0 ? Number((actualMins / 60).toFixed(1)) : 0,
-          overtime_hours: Number((overtimeMins / 60).toFixed(1)),
-          midnight_hours: Number((midnightMins / 60).toFixed(1)),
-          holiday_hours: Number(holidayHours.toFixed(1)),
-          paid_leave_days: paidLeaveDays,
+          work_days: finalWorkDays,
+          actual_hours: finalActualHours,
+          overtime_hours: finalOvertimeHours,
+          midnight_hours: finalMidnightHours,
+          holiday_hours: finalHolidayHours,
+          paid_leave_days: finalPaidLeaveDays,
           absence_days: autoAbsenceDays,
           late_early_hours: lateEarlyMins > 0 ? Number((lateEarlyMins / 60).toFixed(1)) : 0
         };
@@ -2231,7 +2393,11 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         employment_insurance_enabled: dbOnb?.employment_insurance_joined ?? dbPay?.employment_insurance_enabled ?? localBackup?.employment_insurance_joined ?? cachedProf?.employment_insurance_enabled ?? true,
         resident_tax_monthly: dbPay?.resident_tax_monthly ?? dbOnb?.resident_tax_monthly ?? localBackup?.resident_tax_monthly ?? cachedProf?.resident_tax_monthly ?? 0,
         resident_tax_details: dbPay?.resident_tax_details ?? dbOnb?.resident_tax_details ?? localBackup?.resident_tax_details ?? cachedProf?.resident_tax_details ?? {},
-        tax_bracket: dbPay?.tax_bracket || cachedProf?.tax_bracket || 'kou'
+        tax_bracket: dbPay?.tax_bracket || cachedProf?.tax_bracket || 'kou',
+        scheduled_daily_hours: Number(dbPay?.scheduled_daily_hours ?? localBackup?.scheduled_daily_hours ?? cachedProf?.scheduled_daily_hours ?? 8) || 8,
+        special_allowance: Number(existingSlip?.special_allowance || 0),
+        custom_earnings: existingSlip?.custom_earnings || cachedProf?.custom_earnings || {},
+        custom_deductions: existingSlip?.custom_deductions || cachedProf?.custom_deductions || {}
       };
 
       // 締め日設定に基づく当月の集計期間算出
@@ -2399,32 +2565,55 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         });
       }
 
-      const calcActualHours = calcActualMins > 0 ? Number((calcActualMins / 60).toFixed(1)) : 0;
-      const calcOvertimeHours = calcOvertimeMins > 0 ? Number((calcOvertimeMins / 60).toFixed(1)) : 0;
-      const calcMidnightHours = calcMidnightMins > 0 ? Number((calcMidnightMins / 60).toFixed(1)) : 0;
-      const calcLateEarlyHours = calcLateEarlyMins > 0 ? Number((calcLateEarlyMins / 60).toFixed(1)) : 0;
-      const calcPaidLeaveDays = calculateUsedPaidLeaveDaysInPeriod(userReqs, monthStartDate, monthEndDate);
+      const hasRealUserPunches = userAtt.length > 0;
+      const keepManualUserAtt = !hasRealUserPunches && existingSlip && (
+        Number(existingSlip.work_days || 0) > 0 ||
+        Number(existingSlip.actual_hours || 0) > 0 ||
+        Number(existingSlip.overtime_hours || 0) > 0 ||
+        Number(existingSlip.paid_leave_days || 0) > 0
+      );
+
+      const calcActualHours = keepManualUserAtt
+        ? Number(existingSlip!.actual_hours || 0)
+        : (calcActualMins > 0 ? Number((calcActualMins / 60).toFixed(1)) : 0);
+      const calcOvertimeHours = keepManualUserAtt
+        ? Number(existingSlip!.overtime_hours || 0)
+        : (calcOvertimeMins > 0 ? Number((calcOvertimeMins / 60).toFixed(1)) : 0);
+      const calcMidnightHours = keepManualUserAtt
+        ? Number(existingSlip!.midnight_hours || 0)
+        : (calcMidnightMins > 0 ? Number((calcMidnightMins / 60).toFixed(1)) : 0);
+      const calcLateEarlyHours = keepManualUserAtt
+        ? Number(existingSlip!.late_early_hours || 0)
+        : (calcLateEarlyMins > 0 ? Number((calcLateEarlyMins / 60).toFixed(1)) : 0);
+      const calcPaidLeaveDays = keepManualUserAtt
+        ? (Number(existingSlip!.paid_leave_days || 0) || calculateUsedPaidLeaveDaysInPeriod(userReqs, monthStartDate, monthEndDate))
+        : calculateUsedPaidLeaveDaysInPeriod(userReqs, monthStartDate, monthEndDate);
+      const finalSingleWorkDays = keepManualUserAtt ? Number(existingSlip!.work_days || 0) : calcWorkDays;
+      const finalSingleHolidayHours = keepManualUserAtt
+        ? Number(existingSlip!.holiday_hours || 0)
+        : Number(calcHolidayHours.toFixed(1));
 
       const isMonthlyRes = resolvedProf.salary_type === 'monthly';
       const autoAbsenceDays = calculateAutoDetectedAbsenceDays({
         startDateStr: monthStartDate,
         endDateStr: monthEndDate,
         isMonthly: isMonthlyRes,
-        realWorkDays: calcWorkDays,
+        realWorkDays: finalSingleWorkDays,
         empAttendanceRecords: userAtt,
         empLeaveRequests: userLeaveData,
         empShifts: userShiftData,
         joinDate: resolvedProf.join_date || dbOnb?.join_date,
         resignationDate: resolvedProf.resignation_date || dbOnb?.resignation_date,
+        manualAbsenceDays: existingSlip?.absence_days,
         companyCalendarSettings: tenantInfo?.work_calendar_settings
       });
 
       const attSummary: AttendanceSummary = {
-        work_days: calcWorkDays,
+        work_days: finalSingleWorkDays,
         actual_hours: calcActualHours,
         overtime_hours: calcOvertimeHours,
         midnight_hours: calcMidnightHours,
-        holiday_hours: Number(calcHolidayHours.toFixed(1)),
+        holiday_hours: finalSingleHolidayHours,
         paid_leave_days: calcPaidLeaveDays,
         absence_days: autoAbsenceDays,
         late_early_hours: calcLateEarlyHours
@@ -2454,13 +2643,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         year_month: currentYearMonth,
         paid_leave_remaining: remainingLeaveDays,
         ...calculated,
-        base_salary: resolvedProf.base_salary,
         hourly_wage: resolvedProf.hourly_wage,
-        position_allowance: resolvedProf.position_allowance,
-        qualification_allowance: resolvedProf.qualification_allowance,
-        housing_allowance: resolvedProf.housing_allowance,
-        family_allowance: resolvedProf.family_allowance,
-        commuting_allowance: resolvedProf.commuting_allowance,
         status: existingSlip?.status || 'draft',
         updated_at: new Date().toISOString()
       };
@@ -3018,6 +3201,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         commuting_type: prof.commuting_type,
         commuting_daily_amount: prof.commuting_daily_amount,
         commuting_allowance: prof.commuting_allowance,
+        tax_bracket: prof.tax_bracket || 'kou',
+        scheduled_daily_hours: Number(prof.scheduled_daily_hours) || 8,
         bank_name: prof.bank_name !== undefined ? prof.bank_name : (localMaster.bank_name || ''),
         branch_name: prof.branch_name !== undefined ? prof.branch_name : (localMaster.branch_name || ''),
         account_type: prof.account_type || localMaster.account_type || 'ordinary',
@@ -3732,14 +3917,21 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
         );
       })()}
 
-      {/* ⚠️ 全社給与改定（昇給）検知アラートバナー */}
+      {/* ⚠️ 全社給与改定（昇給）検知アラートバナー（日給制の日数計算や入退社日割りによる誤検知を除外） */}
       {(() => {
         const revisedList = payslips.filter(slip => {
+          if (slip.status === 'published' || slip.prorated_applied) return false;
           const prof = payrollProfiles[slip.user_id];
-          const isH = prof?.salary_type === 'hourly' || slip.salary_type === 'hourly';
-          const masterB = isH ? (prof?.hourly_wage || 0) : (prof?.base_salary || 0);
-          const slipB = isH ? (slip.hourly_wage || 0) : (slip.base_salary || 0);
-          return masterB !== slipB && slip.status !== 'published';
+          const sType = prof?.salary_type || slip.salary_type || 'monthly';
+          if (sType === 'hourly') {
+            return (prof?.hourly_wage || 0) !== (slip.hourly_wage || 0);
+          }
+          if (sType === 'daily') {
+            const masterDaily = prof?.base_salary || 0;
+            const expectedBase = Math.round((slip.work_days || 0) * masterDaily);
+            return (slip.work_days || 0) > 0 && expectedBase !== (slip.base_salary || 0);
+          }
+          return (prof?.base_salary || 0) !== (slip.base_salary || 0);
         });
 
         if (revisedList.length > 0) {
@@ -4328,6 +4520,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
               profilesMap={payrollProfiles}
               customItems={payrollSettings.custom_payroll_items || []}
               zenginSettings={payrollSettings.zengin_settings}
+              payrollSettings={payrollSettings}
               onSavedRefresh={fetchData}
             />
           </div>
@@ -4358,16 +4551,24 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
           <div className="p-4 sm:p-6 space-y-6 bg-slate-50/60">
             {payslips.map(slip => {
               const prof = payrollProfiles[slip.user_id];
-              const isHourly = prof?.salary_type === 'hourly' || slip.salary_type === 'hourly';
+              const salType = prof?.salary_type || slip.salary_type || 'monthly';
+              const isHourly = salType === 'hourly';
+              const isDaily = salType === 'daily';
 
               return (
                 <div key={slip.user_id} className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-200 shadow-xs hover:shadow-md transition">
                   {/* 🚨 個別給与改定検知アラートバナー */}
                   {(() => {
-                    const masterBase = isHourly ? (prof?.hourly_wage || 0) : (prof?.base_salary || 0);
+                    if (slip.status === 'published' || slip.prorated_applied) return null;
+                    const masterBase = isHourly
+                      ? (prof?.hourly_wage || 0)
+                      : isDaily
+                      ? Math.round((slip.work_days || 0) * (prof?.base_salary || 0))
+                      : (prof?.base_salary || 0);
                     const slipBase = isHourly ? (slip.hourly_wage || 0) : (slip.base_salary || 0);
+                    if (isDaily && (slip.work_days || 0) === 0) return null;
                     const diff = masterBase - slipBase;
-                    if (diff !== 0 && slip.status !== 'published') {
+                    if (diff !== 0) {
                       return (
                         <div className="mb-4 bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-300 rounded-2xl p-3 px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
                           <div className="flex items-center gap-2.5">
@@ -4407,9 +4608,17 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                         <div className="flex items-center gap-2">
                           <span className="text-lg font-black text-slate-800">{slip.user?.name || '従業員'}</span>
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
-                            isHourly ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-blue-50 text-blue-700 border-blue-200'
+                            isHourly
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : isDaily
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : 'bg-blue-50 text-blue-700 border-blue-200'
                           }`}>
-                            {isHourly ? '時給制' : '月給制'}
+                            {isHourly
+                              ? `時給制 (@¥${(prof?.hourly_wage ?? slip.hourly_wage ?? 0).toLocaleString()}/h)`
+                              : isDaily
+                              ? `日給制 (@¥${(prof?.base_salary ?? 0).toLocaleString()}/日)`
+                              : '月給制'}
                           </span>
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
                             slip.status === 'published' 
@@ -4675,9 +4884,23 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                       </div>
                       <div className="space-y-2 text-slate-700 text-xs pt-1">
                         <div className="flex justify-between">
-                          <span className="text-slate-500">基本給:</span>
+                          <span className="text-slate-500">
+                            {isHourly
+                              ? `基本給 (@¥${(prof?.hourly_wage ?? slip.hourly_wage ?? 0).toLocaleString()}×時間):`
+                              : isDaily
+                              ? `基本給 (@¥${(prof?.base_salary ?? 0).toLocaleString()}×${slip.work_days || 0}日):`
+                              : '基本給:'}
+                          </span>
                           <span className="font-bold font-mono text-slate-800">¥{(slip.base_salary || 0).toLocaleString()}</span>
                         </div>
+                        {slip.paid_leave_allowance && slip.paid_leave_allowance > 0 ? (
+                          <div className="flex justify-between items-center text-emerald-700">
+                            <span className="text-slate-500">🌴 有給休暇手当:</span>
+                            <span className="font-black font-mono text-emerald-700 text-xs">
+                              ¥{slip.paid_leave_allowance.toLocaleString()}
+                            </span>
+                          </div>
+                        ) : null}
                         <div className="flex justify-between items-center">
                           <span className="text-slate-500">残業手当 (割増):</span>
                           <span className={`font-black font-mono ${slip.overtime_allowance > 0 ? 'text-rose-600 text-xs' : 'text-slate-400'}`}>
@@ -4816,8 +5039,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                 <tr className="bg-slate-50/90 text-[11px] font-bold text-slate-500 uppercase tracking-wider border-b border-slate-200">
                   <th className="py-2.5 px-4 w-[200px]">従業員名</th>
                   <th className="py-2.5 px-2.5 text-center w-[70px]">形態</th>
-                  <th className="py-2.5 px-3 text-right w-[110px]">📅 出勤/残業</th>
-                  <th className="py-2.5 px-3 text-right w-[100px]">基本給</th>
+                  <th className="py-2.5 px-3 text-right w-[130px] whitespace-nowrap">📅 出勤 / 時間</th>
+                  <th className="py-2.5 px-3 text-right w-[125px] whitespace-nowrap">基本給 / 単価</th>
                   <th className="py-2.5 px-3 text-right w-[95px]">各種手当</th>
                   <th className="py-2.5 px-3.5 text-right w-[115px] bg-slate-100/40">💰 総支給額</th>
                   <th className="py-2.5 px-3.5 text-right w-[105px]">📉 控除合計</th>
@@ -4829,7 +5052,12 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
               <tbody className="divide-y divide-slate-100 text-xs">
                 {payslips.map(slip => {
                   const prof = payrollProfiles[slip.user_id];
-                  const isHourly = prof?.salary_type === 'hourly' || slip.salary_type === 'hourly';
+                  const salType = prof?.salary_type || slip.salary_type || 'monthly';
+                  const isHourly = salType === 'hourly';
+                  const isDaily = salType === 'daily';
+                  const unitHourly = Number(prof?.hourly_wage ?? slip.hourly_wage ?? 0);
+                  const unitDaily = Number(prof?.base_salary ?? 0);
+                  const regHours = Math.max(0, Number(slip.actual_hours || 0) - Number(slip.overtime_hours || 0) - Number(slip.holiday_hours || 0));
                   const isExpanded = expandedUserId === slip.user_id;
                   const allowances = Math.max(0, (slip.total_earnings || 0) - (slip.base_salary || 0));
 
@@ -4873,32 +5101,58 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
 
                         {/* 2. 給与形態 */}
                         <td className="py-2.5 px-2.5 text-center">
-                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border ${
-                            isHourly ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-blue-50 text-blue-700 border-blue-200'
+                          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md border whitespace-nowrap ${
+                            isHourly
+                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                              : isDaily
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : 'bg-blue-50 text-blue-700 border-blue-200'
                           }`}>
-                            {isHourly ? '時給' : '月給'}
+                            {isHourly ? '時給' : isDaily ? '日給' : '月給'}
                           </span>
                         </td>
 
-                        {/* 3. 出勤 / 残業 */}
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs">
-                          {slip.work_days > 0 ? (
-                            <span className="text-slate-700 font-medium">
-                              {slip.work_days}日
-                              {slip.overtime_hours > 0 && (
-                                <span className="text-rose-600 font-bold ml-1 text-[11px]">
-                                  ({slip.overtime_hours}h)
-                                </span>
+                        {/* 3. 出勤日数 / 実労働時間 / 残業 */}
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-xs whitespace-nowrap">
+                          {slip.work_days > 0 || slip.actual_hours > 0 ? (
+                            <div>
+                              <div className="text-slate-800 font-bold">
+                                {slip.work_days}日
+                                {(isHourly || isDaily || slip.actual_hours > 0) && (
+                                  <span className="text-indigo-700 ml-1">/ {slip.actual_hours}h</span>
+                                )}
+                              </div>
+                              {(slip.overtime_hours > 0 || (slip.paid_leave_days || 0) > 0) && (
+                                <div className="text-[10px] leading-tight mt-0.5 flex items-center justify-end gap-1">
+                                  {slip.overtime_hours > 0 && (
+                                    <span className="text-rose-600 font-bold">残{slip.overtime_hours}h</span>
+                                  )}
+                                  {(slip.paid_leave_days || 0) > 0 && (
+                                    <span className="text-emerald-600 font-bold">有休{slip.paid_leave_days}日</span>
+                                  )}
+                                </div>
                               )}
-                            </span>
+                            </div>
                           ) : (
-                            <span className="text-amber-600 font-bold text-[11px]">0日</span>
+                            <span className="text-amber-600 font-bold text-[11px]">
+                              {isHourly ? '0日 / 0h' : '0日'}
+                            </span>
                           )}
                         </td>
 
-                        {/* 4. 基本給 */}
-                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 text-xs">
-                          ¥{(slip.base_salary || 0).toLocaleString()}
+                        {/* 4. 基本給（時給・日給は単価×時間/日数の検算式を併記） */}
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 text-xs whitespace-nowrap">
+                          <div className="font-bold text-slate-800">¥{(slip.base_salary || 0).toLocaleString()}</div>
+                          {isHourly && (
+                            <div className={`text-[10px] leading-tight mt-0.5 ${unitHourly <= 0 ? 'text-rose-600 font-black' : 'text-slate-400'}`}>
+                              {unitHourly > 0 ? `@¥${unitHourly.toLocaleString()}×${Number(regHours.toFixed(2))}h` : '⚠️時給未設定'}
+                            </div>
+                          )}
+                          {isDaily && (
+                            <div className={`text-[10px] leading-tight mt-0.5 ${unitDaily <= 0 ? 'text-rose-600 font-black' : 'text-slate-400'}`}>
+                              {unitDaily > 0 ? `@¥${unitDaily.toLocaleString()}×${slip.work_days || 0}日` : '⚠️日給未設定'}
+                            </div>
+                          )}
                         </td>
 
                         {/* 5. 各種手当 */}
@@ -5129,9 +5383,27 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                                   </div>
                                   <div className="space-y-1.5 text-slate-600 pt-1 text-[11px]">
                                     <div className="flex justify-between">
-                                      <span>基本給:</span>
+                                      <span>
+                                        {isHourly
+                                          ? `基本給 (@¥${unitHourly.toLocaleString()}×${Number(regHours.toFixed(2))}h):`
+                                          : isDaily
+                                          ? `基本給 (@¥${unitDaily.toLocaleString()}×${slip.work_days || 0}日):`
+                                          : '基本給:'}
+                                      </span>
                                       <span className="font-bold text-slate-800">¥{(slip.base_salary || 0).toLocaleString()}</span>
                                     </div>
+                                    {slip.paid_leave_allowance && slip.paid_leave_allowance > 0 ? (
+                                      <div className="flex justify-between text-emerald-700 font-bold">
+                                        <span>🌴 有給休暇手当:</span>
+                                        <span>¥{slip.paid_leave_allowance.toLocaleString()}</span>
+                                      </div>
+                                    ) : null}
+                                    {slip.special_allowance && slip.special_allowance > 0 ? (
+                                      <div className="flex justify-between text-indigo-700 font-bold">
+                                        <span>特別手当:</span>
+                                        <span>¥{slip.special_allowance.toLocaleString()}</span>
+                                      </div>
+                                    ) : null}
                                     <div className="flex justify-between text-rose-600 font-bold">
                                       <span>残業手当（時間外割増）:</span>
                                       <span>¥{(slip.overtime_allowance || 0).toLocaleString()}</span>
@@ -5296,16 +5568,25 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
             </div>
 
             <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-2">
-              {/* 給与形態・基本給 */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+              {/* 給与形態・基本給・所定時間 */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-4 rounded-2xl border border-slate-200">
                 <div>
                   <label className="text-xs font-bold text-slate-600 block mb-1">給与形態</label>
                   <select
                     value={profileModal.profile.salary_type}
-                    onChange={e => setProfileModal({
-                      ...profileModal,
-                      profile: { ...profileModal.profile, salary_type: e.target.value as any }
-                    })}
+                    onChange={e => {
+                      const nextType = e.target.value as 'monthly' | 'hourly' | 'daily';
+                      setProfileModal({
+                        ...profileModal,
+                        profile: {
+                          ...profileModal.profile,
+                          salary_type: nextType,
+                          commuting_type: nextType === 'hourly' || nextType === 'daily'
+                            ? (profileModal.profile.commuting_type || 'daily')
+                            : (profileModal.profile.commuting_type || 'monthly')
+                        }
+                      });
+                    }}
                     className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800"
                   >
                     <option value="monthly">月給制（正社員・契約社員）</option>
@@ -5316,7 +5597,11 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
 
                 <div>
                   <label className="text-xs font-bold text-slate-600 block mb-1">
-                    {profileModal.profile.salary_type === 'hourly' ? '時給単価 (円)' : '基本給 (円)'}
+                    {profileModal.profile.salary_type === 'hourly'
+                      ? '時給単価 (円 / 時間)'
+                      : profileModal.profile.salary_type === 'daily'
+                      ? '日給単価 (円 / 日)'
+                      : '基本給 (円 / 月)'}
                   </label>
                   <input
                     type="number"
@@ -5330,8 +5615,31 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                           : { ...profileModal.profile, base_salary: val }
                       });
                     }}
-                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800"
+                    placeholder={profileModal.profile.salary_type === 'hourly' ? '例: 1150' : profileModal.profile.salary_type === 'daily' ? '例: 10000' : '例: 250000'}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 font-mono"
                   />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-600 block mb-1">
+                    1日の契約所定時間 (h)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="1"
+                    max="12"
+                    value={profileModal.profile.scheduled_daily_hours ?? 8}
+                    onChange={e => setProfileModal({
+                      ...profileModal,
+                      profile: { ...profileModal.profile, scheduled_daily_hours: Math.max(1, parseFloat(e.target.value) || 8) }
+                    })}
+                    className="w-full bg-white border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 font-mono"
+                    title="時給パートの有給休暇手当（時給×1日所定時間）や日給制の残業時間単価の基準になります"
+                  />
+                  <span className="text-[10px] text-slate-400 block mt-0.5">
+                    ※パート有休手当・日給残業の基準（通常8h / 短時間5〜6h等）
+                  </span>
                 </div>
               </div>
 
@@ -5459,13 +5767,16 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                     </label>
                     <input
                       type="number"
-                      value={profileModal.profile.commuting_type === 'daily' ? (profileModal.profile.commuting_daily_amount ?? 800) : profileModal.profile.commuting_allowance}
+                      value={(profileModal.profile.commuting_type || (profileModal.profile.salary_type === 'hourly' ? 'daily' : 'monthly')) === 'daily'
+                        ? (profileModal.profile.commuting_daily_amount ?? 0)
+                        : (profileModal.profile.commuting_allowance ?? 0)}
                       onChange={e => {
                         const val = parseInt(e.target.value, 10) || 0;
-                        if (profileModal.profile.commuting_type === 'daily') {
+                        const activeComType = profileModal.profile.commuting_type || (profileModal.profile.salary_type === 'hourly' ? 'daily' : 'monthly');
+                        if (activeComType === 'daily') {
                           setProfileModal({
                             ...profileModal,
-                            profile: { ...profileModal.profile, commuting_daily_amount: val }
+                            profile: { ...profileModal.profile, commuting_type: 'daily', commuting_daily_amount: val }
                           });
                         } else {
                           setProfileModal({
@@ -5517,7 +5828,59 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
 
               {/* 社会保険・税金 */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
-                <h4 className="text-xs font-bold text-slate-700 mb-3">社会保険・税金設定</h4>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h4 className="text-xs font-bold text-slate-700">社会保険・税金設定</h4>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[10px] text-slate-400 font-bold">かんたんセット:</span>
+                    <button
+                      type="button"
+                      onClick={() => setProfileModal({
+                        ...profileModal,
+                        profile: {
+                          ...profileModal.profile,
+                          health_insurance_enabled: true,
+                          pension_insurance_enabled: true,
+                          employment_insurance_enabled: true
+                        }
+                      })}
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 cursor-pointer whitespace-nowrap"
+                    >
+                      正社員(フル加入)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProfileModal({
+                        ...profileModal,
+                        profile: {
+                          ...profileModal.profile,
+                          health_insurance_enabled: false,
+                          nursing_insurance_enabled: false,
+                          pension_insurance_enabled: false,
+                          employment_insurance_enabled: true
+                        }
+                      })}
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 cursor-pointer whitespace-nowrap"
+                    >
+                      週20hパート(雇保のみ)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProfileModal({
+                        ...profileModal,
+                        profile: {
+                          ...profileModal.profile,
+                          health_insurance_enabled: false,
+                          nursing_insurance_enabled: false,
+                          pension_insurance_enabled: false,
+                          employment_insurance_enabled: false
+                        }
+                      })}
+                      className="text-[10px] font-bold px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 cursor-pointer whitespace-nowrap"
+                    >
+                      扶養内・学生バイト(加入なし)
+                    </button>
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs mb-3">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -5636,8 +5999,9 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                       })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold"
                     >
-                      <option value="kou">甲欄 (本業・主たる給与)</option>
-                      <option value="otsu">乙欄 (副業・従たる給与)</option>
+                      <option value="kou">甲欄 (本業・扶養控除申告書あり)</option>
+                      <option value="otsu">乙欄 (副業・掛け持ちバイト)</option>
+                      <option value="hei">丙欄 (日雇い・短期アルバイト)</option>
                     </select>
                   </div>
                 </div>
@@ -6556,32 +6920,51 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
             <div className="space-y-4 max-h-[70vh] overflow-y-auto pr-2 text-xs">
               {/* 勤怠項目 */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
-                <h4 className="font-bold text-slate-700 mb-2">勤怠実績の修正</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                  <div>
+                    <h4 className="font-bold text-slate-700">① 勤怠実績の修正（日数・時間）</h4>
+                    <p className="text-[11px] text-slate-500">
+                      日数や時間を変更して右の「⚡ 日数・時間から金額を自動再計算」を押すと、時給×時間・残業代・日額交通費・税・保険が自動反映されます。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAutoRecalcInEditModal}
+                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-white font-black text-xs rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>⚡ 日数・時間から金額を自動再計算</span>
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
                   <div>
                     <label className="text-[10px] text-slate-500 block mb-0.5">出勤日数 (日)</label>
                     <input
                       type="number"
+                      step="0.5"
+                      min="0"
                       value={editModal.data.work_days}
                       onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, work_days: parseFloat(e.target.value) || 0 } })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold"
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-slate-500 block mb-0.5">実労働時間 (h)</label>
+                    <label className="text-[10px] text-slate-500 block mb-0.5">総実労働時間 (h)</label>
                     <input
                       type="number"
-                      step="0.1"
+                      step="0.25"
+                      min="0"
                       value={editModal.data.actual_hours}
                       onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, actual_hours: parseFloat(e.target.value) || 0 } })}
-                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold"
+                      className="w-full bg-white border border-amber-400 rounded-lg px-2.5 py-1.5 font-bold text-amber-950"
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-slate-500 block mb-0.5">残業時間 (h)</label>
+                    <label className="text-[10px] text-slate-500 block mb-0.5">うち残業時間 (h)</label>
                     <input
                       type="number"
-                      step="0.1"
+                      step="0.25"
+                      min="0"
                       value={editModal.data.overtime_hours}
                       onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, overtime_hours: parseFloat(e.target.value) || 0 } })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-rose-600"
@@ -6591,7 +6974,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                     <label className="text-[10px] text-slate-500 block mb-0.5">🌙 深夜労働 (h)</label>
                     <input
                       type="number"
-                      step="0.1"
+                      step="0.25"
+                      min="0"
                       value={editModal.data.midnight_hours ?? 0}
                       onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, midnight_hours: parseFloat(e.target.value) || 0 } })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-purple-600"
@@ -6601,7 +6985,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                     <label className="text-[10px] text-slate-500 block mb-0.5">🚩 休日労働 (h)</label>
                     <input
                       type="number"
-                      step="0.1"
+                      step="0.25"
+                      min="0"
                       value={editModal.data.holiday_hours ?? 0}
                       onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, holiday_hours: parseFloat(e.target.value) || 0 } })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-amber-600"
@@ -6612,9 +6997,32 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                     <input
                       type="number"
                       step="0.5"
+                      min="0"
                       value={editModal.data.paid_leave_days}
                       onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, paid_leave_days: parseFloat(e.target.value) || 0 } })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-emerald-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-500 block mb-0.5">欠勤日数 (日)</label>
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={editModal.data.absence_days ?? 0}
+                      onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, absence_days: parseFloat(e.target.value) || 0 } })}
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-rose-600"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-500 block mb-0.5">遅刻早退 (h)</label>
+                    <input
+                      type="number"
+                      step="0.25"
+                      min="0"
+                      value={editModal.data.late_early_hours ?? 0}
+                      onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, late_early_hours: parseFloat(e.target.value) || 0 } })}
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-amber-700"
                     />
                   </div>
                   <div>
@@ -6632,7 +7040,7 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
 
               {/* 支給項目 */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
-                <h4 className="font-bold text-slate-700 mb-2">支給項目の修正 (円)</h4>
+                <h4 className="font-bold text-slate-700 mb-2">② 支給項目の修正 (円)</h4>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <div>
                     <label className="text-[10px] text-slate-500 block mb-0.5">基本給</label>
@@ -6641,6 +7049,15 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                       value={editModal.data.base_salary}
                       onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, base_salary: parseInt(e.target.value, 10) || 0 } })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-emerald-700 font-bold block mb-0.5">🌴 有給休暇手当 (時給/日給)</label>
+                    <input
+                      type="number"
+                      value={editModal.data.paid_leave_allowance ?? 0}
+                      onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, paid_leave_allowance: parseInt(e.target.value, 10) || 0 } })}
+                      className="w-full bg-white border border-emerald-300 rounded-lg px-2.5 py-1.5 font-bold text-emerald-700"
                     />
                   </div>
                   <div>
@@ -6747,8 +7164,8 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
 
               {/* 控除項目 */}
               <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200">
-                <h4 className="font-bold text-slate-700 mb-2">控除項目の修正 (円)</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <h4 className="font-bold text-slate-700 mb-2">③ 控除項目の修正 (円)</h4>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <div>
                     <label className="text-[10px] text-slate-500 block mb-0.5">健康保険料</label>
                     <input
@@ -6756,6 +7173,15 @@ export const PayslipManagement: React.FC<PayslipManagementProps> = ({ tenantId }
                       value={editModal.data.health_insurance}
                       onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, health_insurance: parseInt(e.target.value, 10) || 0 } })}
                       className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] text-slate-500 block mb-0.5">介護保険料 (40〜64歳)</label>
+                    <input
+                      type="number"
+                      value={editModal.data.nursing_insurance ?? 0}
+                      onChange={e => setEditModal({ ...editModal, data: { ...editModal.data, nursing_insurance: parseInt(e.target.value, 10) || 0 } })}
+                      className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 font-bold text-purple-700"
                     />
                   </div>
                   <div>

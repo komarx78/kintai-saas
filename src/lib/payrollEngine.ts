@@ -384,42 +384,52 @@ export function calculatePayroll(
 
   // 🛡️ 労働基準法第37条第1項ただし書（2023年4月1日中小企業完全義務化）:
   // 月60時間超の時間外労働に対する50%以上の割増賃金率対応
-  const otNormalHours = Math.min(60, Math.max(0, attendance.overtime_hours));
-  const otOver60Hours = Math.max(0, attendance.overtime_hours - 60);
+  const safeWorkDays = Math.max(0, Number(attendance.work_days) || 0);
+  const safeActualHours = Math.max(0, Number(attendance.actual_hours) || 0);
+  const safeOvertimeHours = Math.max(0, Number(attendance.overtime_hours) || 0);
+  const safeMidnightHours = Math.max(0, Number(attendance.midnight_hours) || 0);
+  const safeHolidayHours = Math.max(0, Number(attendance.holiday_hours) || 0);
+  const safePaidLeaveDays = Math.max(0, Number(attendance.paid_leave_days) || 0);
+  const safeLateEarlyHours = Math.max(0, Number(attendance.late_early_hours) || 0);
+
+  const otNormalHours = Math.min(60, safeOvertimeHours);
+  const otOver60Hours = Math.max(0, safeOvertimeHours - 60);
 
   if (profile.salary_type === 'hourly') {
     // 【時給制】
     // 🛡️ 実働時間全体から時間外・休日労働を除いた「所定内労働時間」を基本給の算定基礎とし、
     // 残業割増手当（1.25倍 / 60h超1.50倍）との二重過大払い（2.25倍）を完全防止
-    const regularHours = Math.max(0, attendance.actual_hours - attendance.overtime_hours - attendance.holiday_hours);
+    const regularHours = Math.max(0, safeActualHours - safeOvertimeHours - safeHolidayHours);
     // actual_hoursが既に所定内のみ（overtimeを含まない）の場合の安全フォールバック
-    const effectiveBaseHours = attendance.actual_hours >= attendance.overtime_hours ? regularHours : attendance.actual_hours;
+    const effectiveBaseHours = safeActualHours >= safeOvertimeHours ? regularHours : safeActualHours;
     baseSalary = round(effectiveBaseHours * hourlyRate);
 
     // 🌴 労基法第39条第9項準拠：時給制スタッフの有給休暇手当を自動加算（有給日数 × 1日所定労働時間 × 時給）
-    if ((attendance.paid_leave_days || 0) > 0 && hourlyRate > 0) {
+    if (safePaidLeaveDays > 0 && hourlyRate > 0) {
       const dailyHrs = Math.max(1, Number(profile.scheduled_daily_hours) || 8);
-      paidLeaveAllowance = round(attendance.paid_leave_days * dailyHrs * hourlyRate);
+      paidLeaveAllowance = round(safePaidLeaveDays * dailyHrs * hourlyRate);
     }
 
     // 残業割増（60h以内 1.25倍、60h超 1.50倍）
     overtimeAllowance = round((otNormalHours * 1.25 + otOver60Hours * 1.50) * hourlyRate);
     // 深夜割増 (0.25倍)
-    midnightAllowance = round(attendance.midnight_hours * hourlyRate * 0.25);
+    midnightAllowance = round(safeMidnightHours * hourlyRate * 0.25);
     // 休日割増 (1.35倍)
-    holidayAllowance = round(attendance.holiday_hours * hourlyRate * 1.35);
+    holidayAllowance = round(safeHolidayHours * hourlyRate * 1.35);
   } else if (profile.salary_type === 'daily') {
     // 【日給制】
-    baseSalary = round(attendance.work_days * profile.base_salary);
+    const dailyWage = Math.max(0, Number(profile.base_salary) || 0);
+    baseSalary = round(safeWorkDays * dailyWage);
     // 🌴 労基法第39条第9項準拠：日給制スタッフの有給休暇手当を自動加算（有給日数 × 日給）
-    if ((attendance.paid_leave_days || 0) > 0 && profile.base_salary > 0) {
-      paidLeaveAllowance = round(attendance.paid_leave_days * profile.base_salary);
+    if (safePaidLeaveDays > 0 && dailyWage > 0) {
+      paidLeaveAllowance = round(safePaidLeaveDays * dailyWage);
     }
-    const hourlyFromDaily = profile.base_salary / 8;
+    const scheduledDailyHrs = Math.max(1, Number(profile.scheduled_daily_hours) || 8);
+    const hourlyFromDaily = dailyWage / scheduledDailyHrs;
     // 残業割増（60h以内 1.25倍、60h超 1.50倍）
     overtimeAllowance = round((otNormalHours * 1.25 + otOver60Hours * 1.50) * hourlyFromDaily);
-    midnightAllowance = round(attendance.midnight_hours * hourlyFromDaily * 0.25);
-    holidayAllowance = round(attendance.holiday_hours * hourlyFromDaily * 1.35);
+    midnightAllowance = round(safeMidnightHours * hourlyFromDaily * 0.25);
+    holidayAllowance = round(safeHolidayHours * hourlyFromDaily * 1.35);
   } else {
     // 【月給制】
     const dedCfg: DeductionCalculationSettings = {
@@ -740,14 +750,14 @@ export function calculatePayroll(
 
   return {
     salary_type: profile.salary_type,
-    work_days: attendance.work_days,
-    actual_hours: attendance.actual_hours,
-    overtime_hours: attendance.overtime_hours,
-    midnight_hours: attendance.midnight_hours,
-    holiday_hours: attendance.holiday_hours,
-    paid_leave_days: attendance.paid_leave_days,
+    work_days: safeWorkDays,
+    actual_hours: safeActualHours,
+    overtime_hours: safeOvertimeHours,
+    midnight_hours: safeMidnightHours,
+    holiday_hours: safeHolidayHours,
+    paid_leave_days: safePaidLeaveDays,
     absence_days: finalAbsenceDays,
-    late_early_hours: attendance.late_early_hours,
+    late_early_hours: safeLateEarlyHours,
 
     base_salary: baseSalary,
     hourly_wage: hourlyRate,

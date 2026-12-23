@@ -109,27 +109,49 @@ export const OfficialPayslipDoc: React.FC<OfficialPayslipDocProps> = ({ payslip,
   }
   const companyName = resolvedCompanyName || '';
 
-  // 1. 勤怠項目
+  // 1. 勤怠項目（時給制・日給制は契約単価および日数・時間を必ず明示）
   const attendanceList: { label: string; value: string; unit?: string }[] = [];
-  const remDays = payslip.paid_leave_remaining !== undefined && payslip.paid_leave_remaining !== null
-    ? Number(payslip.paid_leave_remaining)
-    : (Number(payslip.user?.paid_leave_balance || 0) + Number(payslip.user?.paid_leave_carryover || 0));
-  attendanceList.push({ label: '有休残日数', value: remDays.toFixed(1), unit: '日' });
-  if (payslip.work_days && payslip.work_days > 0) attendanceList.push({ label: '出勤日数', value: `${payslip.work_days}`, unit: '日' });
-  if (payslip.actual_hours && payslip.actual_hours > 0) attendanceList.push({ label: '実労働時間', value: `${payslip.actual_hours}`, unit: 'h' });
+  const salType = (payslip as any).salary_type;
+  const hourlyWageVal = Number((payslip as any).hourly_wage || 0);
+  if (salType === 'hourly' && hourlyWageVal > 0) {
+    attendanceList.push({ label: '契約時給単価', value: `¥${hourlyWageVal.toLocaleString()}`, unit: '/時間' });
+  } else if (salType === 'daily' && payslip.work_days && payslip.work_days > 0 && payslip.base_salary) {
+    const unitDaily = Math.round(Number(payslip.base_salary) / Number(payslip.work_days));
+    if (unitDaily > 0) {
+      attendanceList.push({ label: '契約日給単価', value: `¥${unitDaily.toLocaleString()}`, unit: '/日' });
+    }
+  }
+  if (salType === 'hourly' || salType === 'daily' || (payslip.work_days && payslip.work_days > 0)) {
+    attendanceList.push({ label: '出勤日数', value: `${payslip.work_days ?? 0}`, unit: '日' });
+  }
+  if (salType === 'hourly' || (payslip.actual_hours && payslip.actual_hours > 0)) {
+    attendanceList.push({ label: '実労働時間', value: `${payslip.actual_hours ?? 0}`, unit: 'h' });
+  }
   if (payslip.overtime_hours && payslip.overtime_hours > 0) attendanceList.push({ label: '時間外労働', value: `${payslip.overtime_hours}`, unit: 'h' });
   if ((payslip as any).midnight_hours && (payslip as any).midnight_hours > 0) attendanceList.push({ label: '深夜労働時間', value: `${(payslip as any).midnight_hours}`, unit: 'h' });
   if ((payslip as any).holiday_hours && (payslip as any).holiday_hours > 0) attendanceList.push({ label: '休日労働時間', value: `${(payslip as any).holiday_hours}`, unit: 'h' });
   if (payslip.paid_leave_days && payslip.paid_leave_days > 0) attendanceList.push({ label: '有休取得日数', value: `${payslip.paid_leave_days}`, unit: '日' });
   if ((payslip as any).absence_days && (payslip as any).absence_days > 0) attendanceList.push({ label: '欠勤日数', value: `${(payslip as any).absence_days}`, unit: '日' });
+  if ((payslip as any).late_early_hours && (payslip as any).late_early_hours > 0) attendanceList.push({ label: '遅刻早退時間', value: `${(payslip as any).late_early_hours}`, unit: 'h' });
+  const remDays = payslip.paid_leave_remaining !== undefined && payslip.paid_leave_remaining !== null
+    ? Number(payslip.paid_leave_remaining)
+    : (Number(payslip.user?.paid_leave_balance || 0) + Number(payslip.user?.paid_leave_carryover || 0));
+  attendanceList.push({ label: '有休残日数', value: remDays.toFixed(1), unit: '日' });
 
-  // 2. 支給項目
   // 2. 支給項目
   const earningsList: { label: string; amount: number }[] = [];
   if (payslip.executive_salary && payslip.executive_salary > 0) {
     earningsList.push({ label: '役員報酬', amount: payslip.executive_salary });
   } else if (payslip.base_salary && payslip.base_salary > 0) {
-    earningsList.push({ label: '基本給', amount: payslip.base_salary });
+    const baseLabel = salType === 'hourly' && hourlyWageVal > 0
+      ? `基本給（時給 ¥${hourlyWageVal.toLocaleString()}）`
+      : '基本給';
+    earningsList.push({ label: baseLabel, amount: payslip.base_salary });
+  } else if (salType === 'hourly') {
+    earningsList.push({ label: hourlyWageVal > 0 ? `基本給（時給 ¥${hourlyWageVal.toLocaleString()}）` : '基本給（時給）', amount: 0 });
+  }
+  if ((payslip as any).paid_leave_allowance && (payslip as any).paid_leave_allowance > 0) {
+    earningsList.push({ label: '有給休暇手当', amount: Number((payslip as any).paid_leave_allowance) });
   }
   if (payslip.position_allowance && payslip.position_allowance > 0) earningsList.push({ label: '役職手当', amount: payslip.position_allowance });
   if ((payslip as any).qualification_allowance && (payslip as any).qualification_allowance > 0) earningsList.push({ label: '資格・職能手当', amount: (payslip as any).qualification_allowance });
@@ -140,6 +162,13 @@ export const OfficialPayslipDoc: React.FC<OfficialPayslipDocProps> = ({ payslip,
   if (payslip.housing_allowance && payslip.housing_allowance > 0) earningsList.push({ label: '住宅手当', amount: payslip.housing_allowance });
   if ((payslip as any).family_allowance && (payslip as any).family_allowance > 0) earningsList.push({ label: '家族・扶養手当', amount: (payslip as any).family_allowance });
   if (payslip.special_allowance && payslip.special_allowance > 0) earningsList.push({ label: '特別手当', amount: payslip.special_allowance });
+  const customEarningsObj = (payslip as any).custom_earnings;
+  if (customEarningsObj && typeof customEarningsObj === 'object') {
+    const customEarnSum = Object.values(customEarningsObj).reduce((s: number, v: any) => s + (Number(v) || 0), 0);
+    if (customEarnSum > 0) {
+      earningsList.push({ label: 'その他支給・精算', amount: customEarnSum });
+    }
+  }
   if ((payslip as any).absence_deduction && (payslip as any).absence_deduction > 0) earningsList.push({ label: '欠勤控除', amount: -(payslip as any).absence_deduction });
   if ((payslip as any).late_early_deduction && (payslip as any).late_early_deduction > 0) earningsList.push({ label: '遅刻早退控除', amount: -(payslip as any).late_early_deduction });
 

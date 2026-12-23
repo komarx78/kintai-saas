@@ -322,12 +322,66 @@ export function analyzePayrollAnomalies(
 
   currentPayslips.forEach(slip => {
     const uid = slip.user_id;
-    const uname = slip.user_name || '従業員';
+    const uname = slip.user_name || slip.user?.name || '従業員';
     const prof = profilesMap[uid];
     const prev = prevMap.get(uid);
 
     const curNet = Number(slip.net_salary || 0);
     const curGross = Number(slip.total_earnings || 0);
+    const salType = prof?.salary_type || slip.salary_type || 'monthly';
+    const workDays = Number(slip.work_days || 0);
+    const actualHours = Number(slip.actual_hours || 0);
+    const hourlyWage = Number(prof?.hourly_wage ?? slip.hourly_wage ?? 0);
+    const baseMaster = Number(prof?.base_salary ?? 0);
+
+    // 🕒 時給制・日給制の必須入力（単価・日数・時間）抜け漏れチェック
+    if (salType === 'hourly') {
+      if (hourlyWage <= 0) {
+        anomalies.push({
+          userId: uid,
+          userName: uname,
+          severity: 'error',
+          title: '時給単価が未設定（¥0）',
+          detail: '「給与マスタ設定」から時給単価（円/時間）を登録してください。'
+        });
+      }
+      if (workDays > 0 && actualHours <= 0) {
+        anomalies.push({
+          userId: uid,
+          userName: uname,
+          severity: 'error',
+          title: `出勤 ${workDays}日 なのに労働時間が 0h`,
+          detail: '退勤打刻漏れ、または労働時間（h）の未入力があります。「給与を一括微調整」または「出勤簿」で時間を入力してください。'
+        });
+      } else if (actualHours > 0 && workDays <= 0) {
+        anomalies.push({
+          userId: uid,
+          userName: uname,
+          severity: 'warning',
+          title: `労働 ${actualHours}h なのに出勤日数が 0日`,
+          detail: '1日往復交通費（日額×出勤日数）や日額税表に影響するため、出勤日数も入力してください。'
+        });
+      }
+    } else if (salType === 'daily') {
+      if (baseMaster <= 0 && Number(slip.base_salary || 0) <= 0) {
+        anomalies.push({
+          userId: uid,
+          userName: uname,
+          severity: 'error',
+          title: '日給単価が未設定（¥0）',
+          detail: '「給与マスタ設定」から日給単価（円/日）を登録してください。'
+        });
+      }
+      if (actualHours > 0 && workDays <= 0) {
+        anomalies.push({
+          userId: uid,
+          userName: uname,
+          severity: 'error',
+          title: `労働 ${actualHours}h なのに出勤日数が 0日`,
+          detail: '日給制は「出勤日数 × 日給単価」で計算されるため、出勤日数を入力してください。'
+        });
+      }
+    }
 
     if (prev) {
       const prevNet = Number(prev.net_salary || 0);

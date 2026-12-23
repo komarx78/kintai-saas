@@ -80,23 +80,32 @@ export const PayrollStatutoryExtraModal: React.FC<PayrollStatutoryExtraModalProp
 
   const handleExportCsv = () => {
     if (docType === 'monthly_summary') {
-      const headers = ['氏名', '部署', '基本給', '残業等手当', '通勤手当', '総支給額', '健康・介護保険', '厚生年金', '雇用保険', '源泉所得税', '住民税', 'その他控除', '控除合計', '差引支給額'];
-      const rows = monthlySlips.map(s => [
-        s.user_name,
-        s.department,
-        Number(s.base_salary || 0),
-        Number(s.overtime_allowance || 0) + Number(s.midnight_allowance || 0) + Number(s.holiday_allowance || 0) + Number(s.special_allowance || 0),
-        Number(s.commuting_allowance || 0),
-        Number(s.total_earnings || 0),
-        Number(s.health_insurance || 0) + Number(s.nursing_insurance || 0),
-        Number(s.pension_insurance || 0),
-        Number(s.employment_insurance || 0),
-        Number(s.income_tax || 0),
-        Number(s.resident_tax || 0),
-        Number(s.other_deductions || 0),
-        Number(s.total_deductions || 0),
-        Number(s.net_salary || 0)
-      ]);
+      const headers = ['氏名', '部署', '給与形態', '出勤日数', '実労働時間(h)', '残業時間(h)', '基本給', '残業・有休・諸手当', '通勤手当', '総支給額', '健康・介護保険', '厚生年金', '雇用保険', '源泉所得税', '住民税', 'その他控除', '控除合計', '差引支給額'];
+      const rows = monthlySlips.map(s => {
+        const st = profilesMap[s.user_id]?.salary_type || s.salary_type || 'monthly';
+        const stLabel = st === 'hourly' ? '時給' : st === 'daily' ? '日給' : '月給';
+        const allowances = Math.max(0, Number(s.total_earnings || 0) - Number(s.base_salary || 0) - Number(s.commuting_allowance || 0));
+        return [
+          s.user_name,
+          s.department,
+          stLabel,
+          Number(s.work_days || 0),
+          Number(s.actual_hours || 0),
+          Number(s.overtime_hours || 0),
+          Number(s.base_salary || 0),
+          allowances,
+          Number(s.commuting_allowance || 0),
+          Number(s.total_earnings || 0),
+          Number(s.health_insurance || 0) + Number(s.nursing_insurance || 0),
+          Number(s.pension_insurance || 0),
+          Number(s.employment_insurance || 0),
+          Number(s.income_tax || 0),
+          Number(s.resident_tax || 0),
+          Number(s.other_deductions || 0),
+          Number(s.total_deductions || 0),
+          Number(s.net_salary || 0)
+        ];
+      });
       downloadCsvFile(`月次支給控除一覧表_${ym}.csv`, headers, rows);
     } else if (docType === 'withholding_tax_payment') {
       const headers = ['支給月', '延べ人員', '課税支給総額(円)', '源泉徴収税額(円)'];
@@ -185,25 +194,33 @@ export const PayrollStatutoryExtraModal: React.FC<PayrollStatutoryExtraModalProp
                   <table className="w-full text-xs border-collapse border border-slate-300">
                     <thead>
                       <tr className="bg-slate-100 text-slate-700 font-black">
-                        <th className="border border-slate-300 p-2 text-left">氏名</th>
-                        <th className="border border-slate-300 p-2 text-right">基本給</th>
-                        <th className="border border-slate-300 p-2 text-right">残業・諸手当</th>
-                        <th className="border border-slate-300 p-2 text-right">通勤手当</th>
-                        <th className="border border-slate-300 p-2 text-right bg-blue-50">総支給額</th>
-                        <th className="border border-slate-300 p-2 text-right">社保合計</th>
-                        <th className="border border-slate-300 p-2 text-right">源泉所得税</th>
-                        <th className="border border-slate-300 p-2 text-right">住民税</th>
-                        <th className="border border-slate-300 p-2 text-right bg-rose-50">控除合計</th>
-                        <th className="border border-slate-300 p-2 text-right bg-emerald-50">差引支給額</th>
+                        <th className="border border-slate-300 p-2 text-left whitespace-nowrap">氏名</th>
+                        <th className="border border-slate-300 p-2 text-center whitespace-nowrap">形態</th>
+                        <th className="border border-slate-300 p-2 text-right whitespace-nowrap">出勤 / 時間</th>
+                        <th className="border border-slate-300 p-2 text-right whitespace-nowrap">基本給</th>
+                        <th className="border border-slate-300 p-2 text-right whitespace-nowrap">残業・諸手当</th>
+                        <th className="border border-slate-300 p-2 text-right whitespace-nowrap">通勤手当</th>
+                        <th className="border border-slate-300 p-2 text-right bg-blue-50 whitespace-nowrap">総支給額</th>
+                        <th className="border border-slate-300 p-2 text-right whitespace-nowrap">社保合計</th>
+                        <th className="border border-slate-300 p-2 text-right whitespace-nowrap">源泉所得税</th>
+                        <th className="border border-slate-300 p-2 text-right whitespace-nowrap">住民税</th>
+                        <th className="border border-slate-300 p-2 text-right bg-rose-50 whitespace-nowrap">控除合計</th>
+                        <th className="border border-slate-300 p-2 text-right bg-emerald-50 whitespace-nowrap">差引支給額</th>
                       </tr>
                     </thead>
                     <tbody>
                       {monthlySlips.map(s => {
                         const social = Number(s.health_insurance || 0) + Number(s.nursing_insurance || 0) + Number(s.pension_insurance || 0) + Number(s.employment_insurance || 0);
                         const allowances = Math.max(0, Number(s.total_earnings || 0) - Number(s.base_salary || 0) - Number(s.commuting_allowance || 0));
+                        const st = profilesMap[s.user_id]?.salary_type || s.salary_type || 'monthly';
+                        const stLabel = st === 'hourly' ? '時給' : st === 'daily' ? '日給' : '月給';
                         return (
                           <tr key={s.user_id} className="hover:bg-slate-50">
                             <td className="border border-slate-300 p-2 font-bold text-slate-800 whitespace-nowrap">{s.user_name}</td>
+                            <td className="border border-slate-300 p-2 text-center font-bold text-slate-600 whitespace-nowrap">{stLabel}</td>
+                            <td className="border border-slate-300 p-2 text-right font-mono whitespace-nowrap">
+                              {Number(s.work_days || 0)}日{Number(s.actual_hours || 0) > 0 || st === 'hourly' ? ` / ${Number(s.actual_hours || 0)}h` : ''}
+                            </td>
                             <td className="border border-slate-300 p-2 text-right font-mono">¥{Number(s.base_salary || 0).toLocaleString()}</td>
                             <td className="border border-slate-300 p-2 text-right font-mono">¥{allowances.toLocaleString()}</td>
                             <td className="border border-slate-300 p-2 text-right font-mono">¥{Number(s.commuting_allowance || 0).toLocaleString()}</td>
@@ -217,7 +234,10 @@ export const PayrollStatutoryExtraModal: React.FC<PayrollStatutoryExtraModalProp
                         );
                       })}
                       <tr className="bg-slate-900 text-white font-black">
-                        <td className="border border-slate-700 p-2">全社合計（{monthlySlips.length}名）</td>
+                        <td className="border border-slate-700 p-2 whitespace-nowrap" colSpan={2}>全社合計（{monthlySlips.length}名）</td>
+                        <td className="border border-slate-700 p-2 text-right font-mono whitespace-nowrap">
+                          {monthlySlips.reduce((a, s) => a + Number(s.work_days || 0), 0)}日 / {Number(monthlySlips.reduce((a, s) => a + Number(s.actual_hours || 0), 0).toFixed(1))}h
+                        </td>
                         <td className="border border-slate-700 p-2 text-right font-mono">¥{monthlySlips.reduce((a, s) => a + Number(s.base_salary || 0), 0).toLocaleString()}</td>
                         <td className="border border-slate-700 p-2 text-right font-mono">¥{monthlySlips.reduce((a, s) => a + Math.max(0, Number(s.total_earnings || 0) - Number(s.base_salary || 0) - Number(s.commuting_allowance || 0)), 0).toLocaleString()}</td>
                         <td className="border border-slate-700 p-2 text-right font-mono">¥{monthlySlips.reduce((a, s) => a + Number(s.commuting_allowance || 0), 0).toLocaleString()}</td>
