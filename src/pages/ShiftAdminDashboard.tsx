@@ -639,520 +639,421 @@ const ShiftAdminDashboard: React.FC = () => {
         </div>
       </header>
 
-      {/* メインコンテンツエリア */}
-      <main className="flex-1 pb-16">
-        {/* ヒーローヘッダー ＆ 3ステップナビゲーション */}
-        <div className="bg-gradient-to-br from-indigo-700 via-indigo-600 to-purple-700 text-white pt-8 pb-14 px-4 sm:px-6 shadow-md relative overflow-hidden">
-          <div className="absolute right-0 top-0 w-96 h-96 bg-white/5 rounded-full blur-3xl pointer-events-none"></div>
-          
-          <div className="max-w-6xl mx-auto">
-            {reminderSuccessMessage && (
-              <div className="mb-4 p-4 bg-emerald-500/90 backdrop-blur-md border border-emerald-300 text-white rounded-2xl flex items-center justify-between shadow-lg animate-in fade-in">
-                <div className="flex items-center gap-2.5">
-                  <Sparkles className="w-5 h-5 text-amber-200 shrink-0" />
-                  <span className="font-bold text-sm">{reminderSuccessMessage}</span>
-                </div>
-                <button 
-                  onClick={() => setReminderSuccessMessage(null)} 
-                  className="text-white/80 hover:text-white p-1 hover:bg-white/20 rounded-lg transition cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
-            {/* 上段：タイトル ＆ 対象週バッジ */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
-              <div>
-                {/* 🧭 直感期間ナビゲーター ＆ 管理単位クイック変更 */}
-                <div className="flex flex-wrap items-center gap-2 mb-3">
-                  <div className="inline-flex items-center bg-white/15 backdrop-blur-md p-1 rounded-2xl border border-white/20 shadow-xs">
-                    <button
-                      onClick={() => handleNavigatePeriod(-1)}
-                      className="p-1.5 hover:bg-white/20 rounded-xl text-white transition cursor-pointer flex items-center gap-0.5 text-xs font-bold px-2.5 whitespace-nowrap shrink-0"
-                      title="前の期間へ移動"
-                    >
-                      <ChevronLeft className="w-4 h-4 shrink-0" />
-                      <span>前期</span>
-                    </button>
-                    
-                    <div className="px-3 py-1 text-xs font-black text-white flex items-center gap-1.5 whitespace-nowrap">
-                      <Clock className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                      <span>{periodInfo.unitLabel}</span>
-                      <span className="text-[11px] text-indigo-100 font-medium">({periodInfo.periodLabel})</span>
-                    </div>
-
-                    <button
-                      onClick={() => handleNavigatePeriod(1)}
-                      className="p-1.5 hover:bg-white/20 rounded-xl text-white transition cursor-pointer flex items-center gap-0.5 text-xs font-bold px-2.5 whitespace-nowrap shrink-0"
-                      title="次の期間へ移動"
-                    >
-                      <span>次期</span>
-                      <ChevronRight className="w-4 h-4 shrink-0" />
-                    </button>
-                  </div>
-
-                  {/* 今期へジャンプ */}
-                  <button
-                    onClick={() => setCurrentDate(new Date())}
-                    className="px-3 py-1.5 bg-white/15 hover:bg-white/25 text-white text-xs font-bold rounded-xl border border-white/20 transition cursor-pointer shadow-2xs whitespace-nowrap shrink-0"
-                    title="現在の期間に戻る"
-                  >
-                    今期へ
-                  </button>
-
-                  {/* 期間単位のクイック変更 */}
-                  <div className="flex items-center gap-1.5 bg-white/15 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/20 text-xs font-bold text-white shadow-2xs whitespace-nowrap shrink-0">
-                    <span className="text-[11px] text-indigo-200 shrink-0">単位:</span>
-                    <select
-                      value={shiftPeriod}
-                      onChange={handlePeriodChange}
-                      disabled={isSavingPeriod}
-                      className="bg-transparent text-white font-bold text-xs focus:outline-none cursor-pointer [&>option]:text-slate-800"
-                    >
-                      <option value="half_month">半月ごと（1〜15日 / 16〜末日）★推奨</option>
-                      <option value="1month">1ヶ月（月単位・1日〜末日）</option>
-                      <option value="1week">1週間（毎週更新）</option>
-                      <option value="2weeks">2週間（隔週更新・14日）</option>
-                    </select>
-                  </div>
-                </div>
-
-                <h1 className="text-2xl sm:text-3xl font-black tracking-tight flex items-center gap-2">
-                  シフト作成・運用ダッシュボード
-                </h1>
-                <p className="text-xs sm:text-sm text-indigo-100 mt-1 font-medium">
-                  希望収集からAI自動作成・確定公開まで、3つのステップで迷わず完結します
-                </p>
-              </div>
-
-              {/* クイックリンク */}
+      {/* メインコンテンツエリア（1画面完結・視認性最適化レイアウト） */}
+      <main className="flex-1 pb-10">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-5 space-y-4">
+          {reminderSuccessMessage && (
+            <div className="p-3.5 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-2xl flex items-center justify-between shadow-xs">
               <div className="flex items-center gap-2">
-                <button 
-                  onClick={() => navigate(`/shift/admin/calendar?date=${periodInfo.startDateStr}`)}
-                  className="bg-white text-indigo-700 hover:bg-indigo-50 font-black px-4 py-2.5 rounded-xl shadow-md transition text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                <Sparkles className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span className="font-bold text-xs sm:text-sm">{reminderSuccessMessage}</span>
+              </div>
+              <button 
+                onClick={() => setReminderSuccessMessage(null)} 
+                className="text-emerald-600 hover:text-emerald-800 p-1 hover:bg-emerald-100 rounded-lg transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {/* 🧭 コンパクト司令塔トップバー（期間操作 ＋ シフト表へダイレクト遷移） */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+                <button
+                  onClick={() => handleNavigatePeriod(-1)}
+                  className="py-1 px-2 hover:bg-white rounded-lg text-slate-600 hover:text-indigo-700 transition cursor-pointer flex items-center gap-0.5 text-xs font-bold whitespace-nowrap shrink-0"
+                  title="前の期間へ移動"
                 >
-                  <Calendar className="w-4 h-4 shrink-0" />
-                  <span>カレンダーを開く</span>
+                  <ChevronLeft className="w-4 h-4 shrink-0" />
+                  <span>前期</span>
                 </button>
-                <button 
-                  onClick={() => navigate('/shift/admin/monthly')}
-                  className="bg-white/15 hover:bg-white/25 text-white border border-white/30 font-bold px-3.5 py-2.5 rounded-xl transition text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer backdrop-blur-md"
+                
+                <div className="px-2.5 py-1 text-xs sm:text-sm font-black text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+                  <Clock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                  <span>{periodInfo.unitLabel}</span>
+                  <span className="text-xs text-slate-500 font-semibold">({periodInfo.periodLabel})</span>
+                </div>
+
+                <button
+                  onClick={() => handleNavigatePeriod(1)}
+                  className="py-1 px-2 hover:bg-white rounded-lg text-slate-600 hover:text-indigo-700 transition cursor-pointer flex items-center gap-0.5 text-xs font-bold whitespace-nowrap shrink-0"
+                  title="次の期間へ移動"
                 >
-                  <Clock className="w-4 h-4" />
-                  <span>月間状況</span>
+                  <span>次期</span>
+                  <ChevronRight className="w-4 h-4 shrink-0" />
                 </button>
               </div>
+
+              <button
+                onClick={() => setCurrentDate(new Date())}
+                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap shrink-0"
+                title="現在の期間に戻る"
+              >
+                今期へ
+              </button>
+
+              <select
+                value={shiftPeriod}
+                onChange={handlePeriodChange}
+                disabled={isSavingPeriod}
+                className="h-[34px] bg-white border border-slate-300 rounded-xl px-2.5 text-slate-700 font-bold text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                title="シフト管理期間の単位"
+              >
+                <option value="half_month">半月ごと（1〜15日 / 16〜末日）</option>
+                <option value="1month">1ヶ月（月単位）</option>
+                <option value="1week">1週間（週単位）</option>
+                <option value="2weeks">2週間（14日間）</option>
+              </select>
             </div>
 
-            {/* 💡 迷子ゼロ！ 3ステップ・業務進行ナビゲーション */}
-            <div className="bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl p-4 sm:p-5">
-              <div className="text-[11px] font-black uppercase tracking-wider text-indigo-200 mb-3 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                現在の業務進行ステップ（一本道ナビ）
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                {/* STEP 1 */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  submissionRate < 100 && !isSubmissionLocked
-                    ? 'bg-white/25 border-white shadow-md ring-2 ring-white/50' 
-                    : 'bg-white/10 border-white/20 opacity-90'
-                }`}>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black bg-indigo-500/60 px-2 py-0.5 rounded-md">STEP 1</span>
-                    <span className="text-xs font-bold">
-                      {isSubmissionLocked ? '🔒 締切済' : '📥 受付中'}
-                    </span>
-                  </div>
-                  <div className="font-bold text-sm mb-1">スタッフの希望を集める</div>
-                  <div className="text-xs text-indigo-100 flex items-center gap-1.5">
-                    <span>提出率: <strong className="text-white text-sm">{submissionRate}%</strong></span>
-                    <span>({submittedCount}/{totalEmployees}名)</span>
-                  </div>
-                </div>
-
-                {/* STEP 2 */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  draftCount > 0 
-                    ? 'bg-amber-400/25 border-amber-300 shadow-md ring-2 ring-amber-300/60' 
-                    : 'bg-white/10 border-white/20 opacity-90'
-                }`}>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black bg-amber-500/70 text-amber-100 px-2 py-0.5 rounded-md">STEP 2</span>
-                    <span className="text-xs font-bold text-amber-200">
-                      {draftCount > 0 ? `✏️ 下書き ${draftCount}件` : '未作成'}
-                    </span>
-                  </div>
-                  <div className="font-bold text-sm mb-1">AI自動作成 ＆ カレンダー調整</div>
-                  <div className="text-xs text-indigo-100">
-                    ワンクリックで必要人数枠に合わせて自動割り当て
-                  </div>
-                </div>
-
-                {/* STEP 3 */}
-                <div className={`p-3.5 rounded-xl border transition-all ${
-                  confirmedCount > 0 && draftCount === 0
-                    ? 'bg-emerald-400/25 border-emerald-300 shadow-md ring-2 ring-emerald-300/60' 
-                    : 'bg-white/10 border-white/20 opacity-90'
-                }`}>
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="text-xs font-black bg-emerald-500/70 text-emerald-100 px-2 py-0.5 rounded-md">STEP 3</span>
-                    <span className="text-xs font-bold text-emerald-200">
-                      {confirmedCount > 0 ? `✅ 公開済 ${confirmedCount}件` : '未公開'}
-                    </span>
-                  </div>
-                  <div className="font-bold text-sm mb-1">スタッフへシフト公開</div>
-                  <div className="text-xs text-indigo-100">
-                    確定ボタンを押すとスタッフのスマホに即座に表示
-                  </div>
-                </div>
-              </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button 
+                onClick={() => navigate(`/shift/admin/calendar?date=${periodInfo.startDateStr}`)}
+                className="bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2.5 rounded-xl shadow-xs transition text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Calendar className="w-4 h-4 shrink-0" />
+                <span>シフト表を開く（一覧・編集）</span>
+              </button>
+              <button 
+                onClick={() => navigate('/shift/admin/monthly')}
+                className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold px-3.5 py-2.5 rounded-xl transition text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
+                <span>月間状況</span>
+              </button>
             </div>
           </div>
-        </div>
 
-        {/* 司令塔エリア：3大メインカード */}
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 -mt-8 relative z-20 space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          {/* 💡 1行スリム進行ステッパー（二重重複を撤廃し現在地だけを一目で表示） */}
+          <div className="bg-white rounded-2xl border border-slate-200 px-4 py-2.5 shadow-2xs flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold whitespace-nowrap ${
+                submissionRate < 100 && !isSubmissionLocked
+                  ? 'bg-indigo-600 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600'
+              }`}>
+                <span className="font-black">①</span>
+                <span>希望収集</span>
+                <span className="opacity-90">({submissionRate}% / {isSubmissionLocked ? '締切済' : '受付中'})</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold whitespace-nowrap ${
+                draftCount > 0
+                  ? 'bg-amber-500 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600'
+              }`}>
+                <span className="font-black">②</span>
+                <span>AI作成・調整</span>
+                <span className="opacity-90">({draftCount > 0 ? `下書き ${draftCount}件` : '未作成'})</span>
+              </span>
+              <ChevronRight className="w-3.5 h-3.5 text-slate-300 shrink-0" />
+              <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-bold whitespace-nowrap ${
+                confirmedCount > 0 && draftCount === 0
+                  ? 'bg-emerald-600 text-white shadow-2xs'
+                  : 'bg-slate-100 text-slate-600'
+              }`}>
+                <span className="font-black">③</span>
+                <span>スタッフ公開</span>
+                <span className="opacity-90">({confirmedCount > 0 ? `公開済 ${confirmedCount}件` : '未公開'})</span>
+              </span>
+            </div>
+            {submissionDeadlineRule && (
+              <span className="text-[11px] text-slate-500 font-medium truncate">
+                📌 提出ルール: {submissionDeadlineRule}
+              </span>
+            )}
+          </div>
 
-            {/* カード①：📥 スタッフの希望提出状況（STEP 1） */}
-            <div className="bg-white rounded-3xl p-6 shadow-xl border border-slate-200/80 flex flex-col justify-between">
+          {/* 司令塔エリア：高さを揃えた3大メインカード（ファーストビュー1画面完結） */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+
+            {/* カード①：📥 スタッフの希望提出状況 */}
+            <div className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200 border-t-4 border-t-blue-500 flex flex-col justify-between">
               <div>
-                <div className="flex items-start justify-between gap-2 mb-4">
+                <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center font-bold text-sm shrink-0">
-                      1
-                    </div>
-                    <div className="min-w-0">
-                      <h2 className="text-base sm:text-lg font-black text-slate-800 whitespace-nowrap">希望の提出状況</h2>
-                      <p className="text-xs text-slate-400 truncate">{periodInfo.unitLabel}のシフト希望提出（{periodInfo.durationLabel}）</p>
-                    </div>
+                    <span className="w-6 h-6 rounded-lg bg-blue-50 text-blue-600 flex items-center justify-center font-black text-xs shrink-0">1</span>
+                    <h2 className="text-base font-black text-slate-800 whitespace-nowrap">希望の提出状況</h2>
                   </div>
-                  <span className={`text-xs font-bold px-2.5 py-1 rounded-full border shrink-0 whitespace-nowrap inline-flex items-center ${
+                  <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 whitespace-nowrap ${
                     isSubmissionLocked 
                       ? 'bg-rose-50 text-rose-700 border-rose-200' 
                       : 'bg-emerald-50 text-emerald-700 border-emerald-200'
                   }`}>
-                    {isSubmissionLocked ? '🔒 締め切り中' : '🟢 受付中'}
+                    {isSubmissionLocked ? '🔒 締切中' : '🟢 受付中'}
                   </span>
                 </div>
 
                 {/* 提出率プログレスバー */}
-                <div className="mb-4">
-                  <div className="flex justify-between items-baseline mb-1.5">
+                <div className="mb-3">
+                  <div className="flex justify-between items-baseline mb-1">
                     <span className="text-3xl font-black text-slate-800">{submissionRate}%</span>
                     <span className="text-xs font-bold text-slate-500">
                       提出済: <strong className="text-indigo-600 text-sm">{submittedCount}</strong> / {totalEmployees}名
                     </span>
                   </div>
-                  <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden shadow-inner">
+                  <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
                     <div 
-                      className={`h-3 rounded-full transition-all duration-500 ${
-                        submissionRate === 100 
-                          ? 'bg-emerald-500' 
-                          : 'bg-gradient-to-r from-indigo-500 to-blue-500'
+                      className={`h-2.5 rounded-full transition-all duration-500 ${
+                        submissionRate === 100 ? 'bg-emerald-500' : 'bg-indigo-600'
                       }`} 
                       style={{ width: `${submissionRate}%` }}
                     />
                   </div>
                 </div>
 
-                {/* 未提出スタッフ一覧バッジ */}
-                <div className="mb-4 p-3 bg-slate-50 rounded-2xl border border-slate-100">
-                  <div className="text-[11px] font-bold text-slate-500 mb-2 flex items-center justify-between">
+                {/* 未提出スタッフ一覧（コンパクト高さ） */}
+                <div className="mb-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
+                  <div className="text-[11px] font-bold text-slate-500 mb-1.5 flex items-center justify-between">
                     <span>未提出のスタッフ ({unsubmittedEmployees.length}名)</span>
                     {unsubmittedEmployees.length === 0 && (
                       <span className="text-emerald-600 font-black flex items-center gap-1">
-                        <CheckCircle2 className="w-3.5 h-3.5" /> 全員提出完了！
+                        <CheckCircle2 className="w-3.5 h-3.5" /> 全員完了
                       </span>
                     )}
                   </div>
                   {unsubmittedEmployees.length > 0 ? (
-                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                    <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
                       {unsubmittedEmployees.map(emp => (
-                        <span key={emp.id} className="text-xs bg-rose-50 text-rose-700 border border-rose-200 px-2.5 py-0.5 rounded-lg font-bold">
+                        <span key={emp.id} className="text-[11px] bg-white text-rose-700 border border-rose-200 px-2 py-0.5 rounded-md font-bold">
                           {emp.name || emp.email}
                         </span>
                       ))}
                     </div>
                   ) : (
-                    <div>
-                      <p className="text-xs text-slate-400">全員の希望が集まりました。AI自動作成へ進めます！</p>
-                      <div className="mt-2.5 p-2 bg-emerald-50/80 rounded-xl border border-emerald-200 flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-bold text-emerald-800 flex items-center gap-1">
-                          <MessageSquare className="w-3.5 h-3.5 text-emerald-600" />
-                          📱 未提出者へのLINE一括催促機能（配備済）
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setIsReminderModalOpen(true)}
-                          className="px-2.5 py-1 bg-white hover:bg-emerald-100 text-emerald-700 border border-emerald-300 rounded-lg text-[10px] font-black transition cursor-pointer shadow-2xs"
-                          title="未提出者が発生した際に送信されるLINE催促画面やメッセージのプレビューを確認できます"
-                        >
-                          催促画面を確認・テスト
-                        </button>
-                      </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-emerald-700 font-bold">
+                      <span>全員の希望が集まりました！</span>
+                      <button
+                        type="button"
+                        onClick={() => setIsReminderModalOpen(true)}
+                        className="px-2 py-0.5 bg-white hover:bg-emerald-50 border border-emerald-300 rounded text-[10px] cursor-pointer whitespace-nowrap"
+                      >
+                        LINE確認
+                      </button>
                     </div>
                   )}
-
-                  {unsubmittedEmployees.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setIsReminderModalOpen(true)}
-                      className="w-full mt-3 py-3 px-3 bg-[#06C755] hover:bg-[#05b34c] text-white rounded-xl font-black text-xs shadow-md shadow-[#06C755]/25 transition flex items-center justify-center gap-1.5 cursor-pointer active:scale-98"
-                      title="シフト希望がまだ提出されていないスタッフへLINEで一括リマインドを送信します"
-                    >
-                      <MessageSquare className="w-4 h-4 text-white" />
-                      <span>💬 未提出者（{unsubmittedEmployees.length}名）へLINE一括催促 ➔</span>
-                    </button>
-                  )}
                 </div>
-
-                {/* 提出ルール表示 */}
-                {submissionDeadlineRule && (
-                  <div className="mb-4 text-xs bg-indigo-50/50 p-2.5 rounded-xl border border-indigo-100 text-slate-600">
-                    <span className="font-bold text-indigo-700">📌 提出ルール: </span>
-                    {submissionDeadlineRule}
-                  </div>
-                )}
               </div>
 
-              {/* 下部アクション */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <button
-                  onClick={() => navigate('/shift/admin/requests')}
-                  className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <FileText className="w-3.5 h-3.5 shrink-0" />
-                  <span>希望一覧を確認する</span>
-                </button>
-                
-                <button
-                  type="button"
-                  onClick={() => setIsStaffInviteModalOpen(true)}
-                  className="w-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold py-2.5 px-4 rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer border border-emerald-300 shadow-2xs"
-                  title="未連携のスタッフに公式LINEを友だち追加してもらうためのQRコードや招待URLを表示します"
-                >
-                  <span className="text-sm">💬</span>
-                  <span>スタッフ向け 公式LINE追加QRコード案内</span>
-                </button>
-
-                <button
-                  onClick={handleToggleLock}
-                  disabled={isSavingLock}
-                  className={`w-full font-bold py-2 px-4 rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer border ${
-                    isSubmissionLocked
-                      ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-300'
-                      : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300'
-                  }`}
-                >
-                  {isSubmissionLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
-                  <span>{isSubmissionLocked ? '提出ロックを解除して受付再開' : 'シフト希望の提出を締め切る（ロック）'}</span>
-                </button>
+              {/* 下部アクション（すっきり2段：LINE催促 ＋ 希望一覧/締切ロック） */}
+              <div className="space-y-2 pt-3 border-t border-slate-100">
+                {unsubmittedEmployees.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsReminderModalOpen(true)}
+                    className="w-full py-2.5 px-3 bg-[#06C755] hover:bg-[#05b34c] text-white rounded-xl font-black text-xs shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <MessageSquare className="w-4 h-4 shrink-0" />
+                    <span>未提出者（{unsubmittedEmployees.length}名）へLINE一括催促</span>
+                  </button>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    onClick={() => navigate('/shift/admin/requests')}
+                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 px-2.5 rounded-xl transition text-xs flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span>希望一覧</span>
+                  </button>
+                  <button
+                    onClick={handleToggleLock}
+                    disabled={isSavingLock}
+                    className={`font-bold py-2 px-2.5 rounded-xl transition text-xs flex items-center justify-center gap-1 cursor-pointer border whitespace-nowrap ${
+                      isSubmissionLocked
+                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                        : 'bg-white hover:bg-rose-50 text-rose-700 border-rose-200'
+                    }`}
+                  >
+                    {isSubmissionLocked ? <Unlock className="w-3.5 h-3.5 shrink-0" /> : <Lock className="w-3.5 h-3.5 shrink-0" />}
+                    <span>{isSubmissionLocked ? '受付再開' : '提出を締切る'}</span>
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* カード②：⚡ AIシフト作成 ＆ 調整ステーション（STEP 2 & 3） */}
-            <div className="bg-gradient-to-br from-indigo-600 via-indigo-700 to-purple-700 text-white rounded-3xl p-6 shadow-xl border border-indigo-500/50 flex flex-col justify-between relative overflow-hidden">
-              <div className="absolute -right-12 -bottom-12 w-48 h-48 bg-white/10 rounded-full blur-2xl pointer-events-none"></div>
-
+            {/* カード②：⚡ AIシフト作成 ＆ 確定公開（目に優しい白ベース＋インディゴアクセント） */}
+            <div className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200 border-t-4 border-t-indigo-600 flex flex-col justify-between">
               <div>
-                <div className="mb-4">
-                  {/* 1段目：ステップ番号 ＆ ステータスバッジ */}
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-7 h-7 rounded-xl bg-white/20 text-white flex items-center justify-center font-black text-xs backdrop-blur-md">
-                        2
-                      </div>
-                      <span className="text-xs font-bold text-indigo-200 tracking-wide">AIシフト作成</span>
-                    </div>
-
-                    {/* ステータスバッジ（絶対に他と被らない独立配置） */}
-                    <div>
-                      {draftCount > 0 ? (
-                        <span className="bg-amber-400 text-slate-900 font-black text-xs px-2.5 py-1 rounded-full shadow-xs whitespace-nowrap inline-flex items-center">
-                          下書き {draftCount}件
-                        </span>
-                      ) : confirmedCount > 0 ? (
-                        <span className="bg-emerald-400 text-slate-900 font-black text-xs px-2.5 py-1 rounded-full shadow-xs whitespace-nowrap inline-flex items-center">
-                          確定済 {confirmedCount}件
-                        </span>
-                      ) : (
-                        <span className="bg-white/20 text-indigo-100 font-bold text-xs px-2.5 py-1 rounded-full whitespace-nowrap inline-flex items-center">
-                          未作成
-                        </span>
-                      )}
-                    </div>
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-6 h-6 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center font-black text-xs shrink-0">2</span>
+                    <h2 className="text-base font-black text-slate-800 whitespace-nowrap flex items-center gap-1">
+                      <Zap className="w-4 h-4 text-amber-500 fill-amber-400 shrink-0" />
+                      <span>AIシフト作成 ＆ 確定</span>
+                    </h2>
                   </div>
-
-                  {/* 2段目：メインタイトル（横幅100%で被りゼロ） */}
-                  <h2 className="text-lg font-black flex items-center gap-1.5 text-white">
-                    <Zap className="w-5 h-5 text-amber-300 fill-amber-300 shrink-0" />
-                    <span>AIシフト作成 ＆ 確定</span>
-                  </h2>
-
-                  {/* 3段目：サブタイトル */}
-                  <p className="text-xs text-indigo-200 mt-1">必要枠に合わせて自動作成・公開</p>
+                  {draftCount > 0 ? (
+                    <span className="bg-amber-100 text-amber-800 border border-amber-300 font-black text-[11px] px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
+                      下書き {draftCount}件
+                    </span>
+                  ) : confirmedCount > 0 ? (
+                    <span className="bg-emerald-100 text-emerald-800 border border-emerald-300 font-black text-[11px] px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
+                      確定済 {confirmedCount}件
+                    </span>
+                  ) : (
+                    <span className="bg-slate-100 text-slate-500 font-bold text-[11px] px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
+                      未作成
+                    </span>
+                  )}
                 </div>
 
-                <p className="text-xs text-indigo-100 mb-4 leading-relaxed">
-                  提出された希望と曜日別の必要人数枠を照らし合わせ、最適なシフトをAIが瞬時に自動割り当てします。
+                <p className="text-xs text-slate-500 mb-4 leading-relaxed">
+                  提出された希望と必要人数枠を照合し、最適なシフトを自動割り当てします。作成後は一覧表で微調整できます。
                 </p>
 
-                {/* 自動生成結果通知 */}
                 {generationResult && (
-                  <div className="bg-emerald-500/30 border border-emerald-400/60 rounded-2xl p-3.5 mb-4 text-center">
-                    <p className="font-bold text-emerald-100 text-xs flex items-center justify-center gap-1 mb-1">
-                      <CheckCircle className="w-4 h-4 text-emerald-300" />
-                      {generationResult.added}件の下書きシフトを自動作成しました！
-                    </p>
-                    <p className="text-[11px] text-emerald-200">
-                      カレンダーで手動調整するか、このままスタッフへ公開できます。
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 mb-3 text-center">
+                    <p className="font-bold text-emerald-800 text-xs flex items-center justify-center gap-1">
+                      <CheckCircle className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      {generationResult.added}件の下書きを自動作成しました！
                     </p>
                   </div>
                 )}
 
-                {/* メインアクション：AI自動生成ボタン */}
-                <button 
-                  onClick={handleGenerate} 
-                  disabled={isGenerating}
-                  className="w-full bg-white hover:bg-indigo-50 text-indigo-700 font-black py-3.5 px-4 rounded-2xl shadow-lg hover:scale-[1.01] transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:hover:scale-100 mb-3"
-                >
-                  {isGenerating ? (
-                    <>
-                      <div className="animate-spin w-4 h-4 border-2 border-indigo-600 border-t-transparent rounded-full"></div>
-                      <span className="text-sm">AIがシフトを自動割り当て中...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="w-4 h-4 text-amber-500 fill-amber-500" />
-                      <span className="text-sm font-black whitespace-nowrap">⚡ {periodInfo.unitLabel}のシフトをAI自動作成する</span>
-                    </>
-                  )}
-                </button>
+                <div className="space-y-2 mb-3">
+                  <button 
+                    onClick={handleGenerate} 
+                    disabled={isGenerating}
+                    className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black py-3 px-4 rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {isGenerating ? (
+                      <>
+                        <div className="animate-spin w-4 h-4 border-2 border-white/40 border-t-white rounded-full shrink-0" />
+                        <span className="text-xs sm:text-sm">AI自動割り当て中...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4 text-amber-300 fill-amber-300 shrink-0" />
+                        <span className="text-xs sm:text-sm whitespace-nowrap">{periodInfo.unitLabel}をAI自動作成する</span>
+                      </>
+                    )}
+                  </button>
 
-                {/* カレンダーで微調整ボタン */}
-                <button
-                  onClick={() => navigate('/shift/admin/calendar')}
-                  className="w-full bg-white/20 hover:bg-white/30 text-white font-bold py-2.5 px-4 rounded-xl border border-white/30 transition text-xs flex items-center justify-center gap-1.5 cursor-pointer backdrop-blur-md mb-3 whitespace-nowrap shrink-0"
-                >
-                  <Calendar className="w-4 h-4 shrink-0" />
-                  <span>📅 カレンダーで確認・微調整</span>
-                </button>
+                  <button
+                    onClick={() => navigate(`/shift/admin/calendar?date=${periodInfo.startDateStr}`)}
+                    className="w-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold py-2.5 px-4 rounded-xl border border-indigo-200 transition text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Calendar className="w-4 h-4 shrink-0" />
+                    <span>一覧表・時間軸で確認・微調整</span>
+                  </button>
+                </div>
               </div>
 
-              {/* 下部：公開・確定アクション（STEP 3） */}
-              <div className="pt-3 border-t border-white/20 space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-indigo-200 mb-1">
-                  <span>スタッフへの公開（確定）</span>
-                  <span>いつでも下書きに戻せます</span>
+              {/* 下部：公開・確定アクション（1画面内に見切れず完全収容） */}
+              <div className="pt-3 border-t border-slate-100">
+                <div className="flex items-center justify-between text-[11px] text-slate-400 font-bold mb-2">
+                  <span>STEP 3：スタッフへ確定公開</span>
+                  <span>再調整も可</span>
                 </div>
-
                 <div className="grid grid-cols-2 gap-2">
                   <button 
                     onClick={handlePublishDrafts} 
                     disabled={isPublishing || draftCount === 0}
-                    className="bg-emerald-500 hover:bg-emerald-600 text-white font-black py-2.5 px-3 rounded-xl transition text-xs flex items-center justify-center gap-1 shadow-md cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-black py-2 px-3 rounded-xl transition text-xs flex items-center justify-center gap-1 shadow-2xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                     title="下書きシフトを確定し、スタッフのスマホマイページへ公開します"
                   >
                     {isPublishing ? (
-                      <div className="animate-spin w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full"></div>
+                      <div className="animate-spin w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full" />
                     ) : (
-                      <Send className="w-3.5 h-3.5" />
+                      <Send className="w-3.5 h-3.5 shrink-0" />
                     )}
-                    <span>📢 シフトを公開</span>
+                    <span>シフトを公開</span>
                   </button>
 
                   <button 
                     onClick={handleUnpublishDrafts} 
                     disabled={isUnpublishing || confirmedCount === 0}
-                    className="bg-slate-800/80 hover:bg-slate-800 text-slate-200 font-bold py-2.5 px-3 rounded-xl transition text-xs flex items-center justify-center gap-1 border border-white/20 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                    title="確定済みシフトを下書きに戻し、再度のAI生成や手動調整を可能にします"
+                    className="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 px-3 rounded-xl transition text-xs flex items-center justify-center gap-1 border border-slate-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                    title="確定済みシフトを下書きに戻し、再調整を可能にします"
                   >
                     {isUnpublishing ? (
-                      <div className="animate-spin w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full"></div>
+                      <div className="animate-spin w-3.5 h-3.5 border-2 border-slate-300 border-t-slate-600 rounded-full" />
                     ) : (
-                      <RotateCcw className="w-3.5 h-3.5 text-amber-300" />
+                      <RotateCcw className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                     )}
-                    <span>↩️ 下書きに戻す</span>
+                    <span>下書きに戻す</span>
                   </button>
                 </div>
               </div>
             </div>
 
-            {/* カード③：💰 人件費予算 ＆ 労働時間の予実サマリー */}
-            <div className="bg-white rounded-3xl p-6 shadow-xl border border-slate-200/80 flex flex-col justify-between">
+            {/* カード③：💰 今月の人件費予実 ＆ クイック管理メニュー（空白ゼロ・即アクセス） */}
+            <div className="bg-white rounded-2xl p-5 shadow-xs border border-slate-200 border-t-4 border-t-amber-500 flex flex-col justify-between">
               <div>
-                <div className="flex items-start justify-between gap-2 mb-4">
+                <div className="flex items-center justify-between gap-2 mb-3">
                   <div className="flex items-center gap-2 min-w-0">
-                    <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold text-sm shrink-0">
-                      3
-                    </div>
-                    <div className="min-w-0">
-                      <h2 className="text-base sm:text-lg font-black text-slate-800 whitespace-nowrap">今月の人件費予実</h2>
-                      <p className="text-xs text-slate-400 truncate">確定シフトに基づくリアルタイム試算</p>
-                    </div>
+                    <span className="w-6 h-6 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center font-black text-xs shrink-0">3</span>
+                    <h2 className="text-base font-black text-slate-800 whitespace-nowrap">今月の人件費予実</h2>
                   </div>
-                  <DollarSign className="w-5 h-5 text-indigo-500 shrink-0" />
+                  <DollarSign className="w-4 h-4 text-amber-500 shrink-0" />
                 </div>
 
                 {loadingStats ? (
-                  <div className="h-32 flex justify-center items-center">
-                    <div className="animate-spin w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full"></div>
+                  <div className="h-24 flex justify-center items-center">
+                    <div className="animate-spin w-6 h-6 border-4 border-indigo-500 border-t-transparent rounded-full" />
                   </div>
                 ) : (
-                  <div>
-                    <div className="mb-4">
-                      <div className="text-xs font-bold text-slate-400 mb-1">今月のシフト人件費予測</div>
-                      <div className="text-3xl sm:text-4xl font-black text-indigo-600 tracking-tight">
+                  <div className="mb-3">
+                    <div className="flex items-baseline justify-between mb-2">
+                      <span className="text-3xl font-black text-indigo-600 tracking-tight">
                         ¥{estimatedLaborCost.toLocaleString()}
-                      </div>
+                      </span>
+                      <span className="text-xs font-bold text-slate-500">
+                        予算: {requiredLaborCost > 0 ? `¥${requiredLaborCost.toLocaleString()}` : '未設定'}
+                      </span>
                     </div>
-
-                    <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 mb-4">
-                      <div className="flex justify-between items-center text-xs mb-1">
-                        <span className="font-bold text-slate-500">予算設定額:</span>
-                        <span className="font-bold text-slate-700">
-                          {requiredLaborCost > 0 ? `¥${requiredLaborCost.toLocaleString()}` : '未設定'}
-                        </span>
-                      </div>
-                      
-                      <div className="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden mt-2">
-                        <div 
-                          className={`h-2.5 rounded-full transition-all duration-500 ${
-                            estimatedLaborCost > requiredLaborCost && requiredLaborCost > 0 
-                              ? 'bg-rose-500' 
-                              : 'bg-gradient-to-r from-indigo-500 to-blue-500'
-                          }`} 
-                          style={{ width: requiredLaborCost > 0 ? `${Math.min((estimatedLaborCost / requiredLaborCost) * 100, 100)}%` : '0%' }}
-                        />
-                      </div>
-
-                      {estimatedLaborCost > requiredLaborCost && requiredLaborCost > 0 && (
-                        <p className="text-[11px] font-bold text-rose-600 mt-2 flex items-center gap-1">
-                          <AlertCircle className="w-3.5 h-3.5" /> 予算設定額をオーバーしています
-                        </p>
-                      )}
+                    <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                      <div 
+                        className={`h-2.5 rounded-full transition-all duration-500 ${
+                          estimatedLaborCost > requiredLaborCost && requiredLaborCost > 0 ? 'bg-rose-500' : 'bg-indigo-500'
+                        }`} 
+                        style={{ width: requiredLaborCost > 0 ? `${Math.min((estimatedLaborCost / requiredLaborCost) * 100, 100)}%` : '0%' }}
+                      />
                     </div>
+                    {estimatedLaborCost > requiredLaborCost && requiredLaborCost > 0 && (
+                      <p className="text-[11px] font-bold text-rose-600 mt-1.5 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" /> 予算設定額を超過しています
+                      </p>
+                    )}
                   </div>
                 )}
-              </div>
 
-              {/* 下部リンク */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
-                <button
-                  onClick={() => navigate('/shift/admin/monthly')}
-                  className="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2.5 px-4 rounded-xl transition text-xs flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Calendar className="w-3.5 h-3.5 shrink-0" />
-                  <span>月間の充足・不足を確認</span>
-                </button>
-                <button
-                  onClick={() => navigate('/shift/admin/settings')}
-                  className="w-full text-slate-500 hover:text-indigo-600 font-bold py-1.5 px-4 rounded-xl transition text-xs flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <Settings className="w-3.5 h-3.5 shrink-0" />
-                  <span>予算・AI生成モードを変更</span>
-                </button>
+                {/* よく使う管理ショートカット（2×2で空白を有効活用・即移動） */}
+                <div className="pt-2 border-t border-slate-100">
+                  <div className="text-[11px] font-bold text-slate-400 mb-2">シフト管理ショートカット</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      onClick={() => navigate('/shift/admin/patterns')}
+                      className="bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-2.5 py-2 rounded-xl text-left transition cursor-pointer"
+                    >
+                      <div className="text-xs font-bold text-slate-800 whitespace-nowrap">👥 必要人数枠</div>
+                      <div className="text-[10px] text-slate-400 truncate">曜日・時間帯別</div>
+                    </button>
+                    <button
+                      onClick={() => navigate('/shift/admin/employees')}
+                      className="bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-2.5 py-2 rounded-xl text-left transition cursor-pointer"
+                    >
+                      <div className="text-xs font-bold text-slate-800 whitespace-nowrap">🧑‍💼 人員マスタ</div>
+                      <div className="text-[10px] text-slate-400 truncate">時給・標準役割</div>
+                    </button>
+                    <button
+                      onClick={() => navigate('/shift/admin/monthly')}
+                      className="bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-2.5 py-2 rounded-xl text-left transition cursor-pointer"
+                    >
+                      <div className="text-xs font-bold text-slate-800 whitespace-nowrap">📆 月間状況</div>
+                      <div className="text-[10px] text-slate-400 truncate">充足・不足一覧</div>
+                    </button>
+                    <button
+                      onClick={() => navigate('/shift/admin/settings')}
+                      className="bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 px-2.5 py-2 rounded-xl text-left transition cursor-pointer"
+                    >
+                      <div className="text-xs font-bold text-slate-800 whitespace-nowrap">⚙️ 予算・AI設定</div>
+                      <div className="text-[10px] text-slate-400 truncate">均等/希望優先</div>
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
 
