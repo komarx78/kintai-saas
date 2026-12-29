@@ -582,33 +582,33 @@ const ShiftAdminDashboard: React.FC = () => {
     <div className="min-h-screen bg-slate-50 text-slate-800 font-sans flex flex-col">
       {/* 画面最上部：全システム共通ヘッダー（固定トップバー） */}
       <header className="bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between sticky top-0 z-30 shadow-xs">
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
           <button
             onClick={() => navigate('/portal')}
-            className="p-2 hover:bg-slate-100 rounded-xl text-slate-600 transition flex items-center gap-1 text-xs font-bold cursor-pointer"
+            className="p-1.5 sm:p-2 hover:bg-slate-100 rounded-xl text-slate-600 transition flex items-center gap-1 text-xs font-bold cursor-pointer shrink-0"
             title="ポータルに戻る"
           >
-            <ArrowLeft className="w-4 h-4" />
+            <ArrowLeft className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">ポータル</span>
           </button>
-          <div className="h-4 w-px bg-slate-200" />
-          <div className="flex items-center space-x-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 text-white flex items-center justify-center shadow-sm">
-              <Calendar className="w-5 h-5" />
+          <div className="h-4 w-px bg-slate-200 hidden sm:block shrink-0" />
+          <div className="flex items-center space-x-2 min-w-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 text-white flex items-center justify-center shadow-sm shrink-0">
+              <Calendar className="w-4 h-4 sm:w-5 sm:h-5" />
             </div>
-            <div>
-              <div className="text-sm font-black text-slate-800 flex items-center gap-1.5">
-                クラウドシフト管理システム
-                <span className="text-[10px] bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded-full border border-indigo-200">
+            <div className="min-w-0">
+              <div className="text-xs sm:text-sm font-black text-slate-800 flex items-center gap-1.5 min-w-0">
+                <span className="truncate">クラウドシフト管理</span>
+                <span className="hidden sm:inline-block text-[10px] bg-indigo-50 text-indigo-700 font-bold px-2 py-0.5 rounded-full border border-indigo-200 whitespace-nowrap shrink-0">
                   管理画面
                 </span>
               </div>
-              <div className="text-[10px] text-slate-400 font-bold">{tenantName || '会社名未設定'}</div>
+              <div className="text-[10px] text-slate-400 font-bold truncate">{tenantName || '会社名未設定'}</div>
             </div>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2 sm:space-x-3">
+        <div className="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
           <button
             onClick={() => setIsStaffInviteModalOpen(true)}
             className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-300 px-3 py-1.5 rounded-xl flex items-center space-x-1.5 transition font-black text-xs shadow-xs cursor-pointer"
@@ -659,8 +659,8 @@ const ShiftAdminDashboard: React.FC = () => {
 
           {/* 🧭 コンパクト司令塔トップバー（期間操作 ＋ シフト表へダイレクト遷移） */}
           <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 max-w-full">
                 <button
                   onClick={() => handleNavigatePeriod(-1)}
                   className="py-1 px-2 hover:bg-white rounded-lg text-slate-600 hover:text-indigo-700 transition cursor-pointer flex items-center gap-0.5 text-xs font-bold whitespace-nowrap shrink-0"
@@ -670,10 +670,10 @@ const ShiftAdminDashboard: React.FC = () => {
                   <span>前期</span>
                 </button>
                 
-                <div className="px-2.5 py-1 text-xs sm:text-sm font-black text-slate-800 flex items-center gap-1.5 whitespace-nowrap">
+                <div className="px-2 py-1 text-xs sm:text-sm font-black text-slate-800 flex items-center gap-1 whitespace-nowrap">
                   <Clock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                   <span>{periodInfo.unitLabel}</span>
-                  <span className="text-xs text-slate-500 font-semibold">({periodInfo.periodLabel})</span>
+                  <span className="hidden sm:inline text-xs text-slate-500 font-semibold">({periodInfo.periodLabel})</span>
                 </div>
 
                 <button
@@ -698,7 +698,7 @@ const ShiftAdminDashboard: React.FC = () => {
                 value={shiftPeriod}
                 onChange={handlePeriodChange}
                 disabled={isSavingPeriod}
-                className="h-[34px] bg-white border border-slate-300 rounded-xl px-2.5 text-slate-700 font-bold text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                className="h-[34px] bg-white border border-slate-300 rounded-xl px-2.5 text-slate-700 font-bold text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer max-w-full"
                 title="シフト管理期間の単位"
               >
                 <option value="half_month">半月ごと（1〜15日 / 16〜末日）</option>
@@ -706,19 +706,23 @@ const ShiftAdminDashboard: React.FC = () => {
                 <option value="1week">1週間（週単位）</option>
                 <option value="2weeks">2週間（14日間）</option>
               </select>
+
+              <div className="w-full sm:hidden text-[11px] font-bold text-slate-500 pl-1">
+                対象期間: {periodInfo.periodLabel}
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
               <button 
                 onClick={() => navigate(`/shift/admin/calendar?date=${periodInfo.startDateStr}`)}
-                className="bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2.5 rounded-xl shadow-xs transition text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                className="flex-1 lg:flex-none justify-center bg-indigo-600 hover:bg-indigo-700 text-white font-black px-4 py-2.5 rounded-xl shadow-xs transition text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Calendar className="w-4 h-4 shrink-0" />
                 <span>シフト表を開く（一覧・編集）</span>
               </button>
               <button 
                 onClick={() => navigate('/shift/admin/monthly')}
-                className="bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold px-3.5 py-2.5 rounded-xl transition text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                className="flex-1 lg:flex-none justify-center bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold px-3.5 py-2.5 rounded-xl transition text-xs sm:text-sm flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Clock className="w-4 h-4 text-indigo-600 shrink-0" />
                 <span>月間状況</span>

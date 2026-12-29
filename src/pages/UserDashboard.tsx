@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Clock, Calendar, LogOut, FileText, CheckCircle, UserCheck, XCircle, ChevronLeft, ChevronRight, Settings, Bot, ArrowLeft, RotateCcw, MapPin, Smartphone, Laptop, ExternalLink, AlertTriangle, Loader2 } from 'lucide-react';
+import { Clock, Calendar, LogOut, FileText, CheckCircle, UserCheck, XCircle, ChevronLeft, ChevronRight, Settings, Bot, ArrowLeft, RotateCcw, MapPin, Smartphone, Laptop, ExternalLink, AlertTriangle, Loader2, Globe } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { RulesAiAssistant } from '../components/RulesAiAssistant';
@@ -8,9 +8,29 @@ import AppSwitcher from '../components/AppSwitcher';
 import { HelpGuideModal } from '../components/HelpGuideModal';
 import { calculateStatutoryLeaveWithMode, calculateUsedPaidLeaveDaysInPeriod } from '../lib/paidLeaveCalculation';
 import { purgeTenantLocalStorageCache } from '../lib/tenantCache';
+import {
+  ATTENDANCE_LANG_OPTIONS,
+  type AttendanceLang,
+  type AttendanceDictKey,
+  getAttendanceText,
+  getAttendanceWeekdaysHeader,
+  getAttendanceWeekdaysShort,
+  isValidAttendanceLang,
+  loadAttendanceLang,
+  saveAttendanceLang,
+  translateAttendanceStatus,
+  translateLeaveType,
+  translateRequestStatus,
+} from '../lib/attendanceI18n';
 
 const UserDashboard = () => {
   const navigate = useNavigate();
+  const [lang, setLang] = useState<AttendanceLang>(() => loadAttendanceLang());
+  const t = (key: AttendanceDictKey, params?: Record<string, string | number>) => getAttendanceText(lang, key, params);
+  const handleChangeLang = (nextLang: AttendanceLang) => {
+    setLang(nextLang);
+    saveAttendanceLang(nextLang);
+  };
   const [currentTime, setCurrentTime] = useState(new Date());
   const [status, setStatus] = useState('未出勤'); // 未出勤, 勤務中, 退勤済
   const [activeTab, setActiveTab] = useState('home');
@@ -41,7 +61,7 @@ const UserDashboard = () => {
   const getGpsPosition = (): Promise<{ latitude: number; longitude: number; accuracy: number }> => {
     return new Promise((resolve, reject) => {
       if (!navigator.geolocation) {
-        reject(new Error('お使いの端末・ブラウザはGPS位置情報機能に対応していません。'));
+        reject(new Error(t('gpsUnsupported')));
         return;
       }
       navigator.geolocation.getCurrentPosition(
@@ -53,13 +73,13 @@ const UserDashboard = () => {
           });
         },
         (err) => {
-          let msg = '位置情報（GPS）が取得できませんでした。';
+          let msg = t('gpsErrorDefault');
           if (err.code === err.PERMISSION_DENIED) {
-            msg = '位置情報の利用が許可されていません。\nブラウザの「位置情報の利用を許可」を選択するか、端末の設定（SafariまたはChrome）で位置情報アクセスを「許可」に設定してください。';
+            msg = t('gpsDenied');
           } else if (err.code === err.POSITION_UNAVAILABLE) {
-            msg = '現在地を測位できませんでした。通信状況やGPS電波の良い場所で再度お試しください。';
+            msg = t('gpsUnavailable');
           } else if (err.code === err.TIMEOUT) {
-            msg = '位置情報の取得がタイムアウトしました。電波環境の良い場所で再度お試しください。';
+            msg = t('gpsTimeout');
           }
           reject(new Error(msg));
         },
@@ -81,6 +101,10 @@ const UserDashboard = () => {
     const fetchUserAndStatus = async () => {
       const { data: { user: authUser } } = await supabase.auth.getUser();
       if (authUser) {
+        const metaLang = authUser.user_metadata?.preferred_lang;
+        if (isValidAttendanceLang(metaLang)) {
+          setLang(metaLang);
+        }
         const { data: profile } = await supabase.from('users').select('*').eq('id', authUser.id).maybeSingle();
         setUser(profile);
 
@@ -441,7 +465,7 @@ const UserDashboard = () => {
     if (!user) return;
     const entries = Object.entries(shiftRequestsMap);
     if (entries.length === 0) {
-      alert('希望する日付のシフト（出勤・公休）を設定してください。');
+      alert(t('alertShiftEmpty'));
       return;
     }
     setIsSubmittingShift(true);
@@ -520,13 +544,13 @@ const UserDashboard = () => {
 
       if (error) throw error;
 
-      alert('✅ シフト希望を提出しました！\n管理者（店長）のシフトカレンダーおよび承認一覧へ即座に反映されました。');
+      alert(t('alertShiftSubmitted'));
       fetchMyRequests();
       fetchMyShifts();
       setActiveTab('shifts');
     } catch (err: any) {
       console.error('Submit shift error:', err);
-      alert('シフト希望の送信に失敗しました: ' + err.message);
+      alert(t('alertShiftSubmitError') + err.message);
     } finally {
       setIsSubmittingShift(false);
     }
@@ -534,7 +558,7 @@ const UserDashboard = () => {
 
   // 申請の取下げ・取消
   const handleCancelRequest = async (requestId: string, reqType: string) => {
-    if (!confirm(`この「${reqType}」申請を取り下げて取消しますか？`)) return;
+    if (!confirm(t('confirmCancelReq', { type: translateLeaveType(reqType, lang) }))) return;
 
     try {
       let cancelQuery = supabase
@@ -549,13 +573,13 @@ const UserDashboard = () => {
 
       if (error) throw error;
 
-      alert('申請を取り下げました。');
+      alert(t('alertCancelReqDone'));
       setMyRecentRequests(prev => prev.filter(r => r.id !== requestId));
       fetchMyRequests();
       fetchMyShifts();
     } catch (err: any) {
       console.error('Cancel Request Error:', err);
-      alert('申請の取り下げに失敗しました: ' + (err.message || err));
+      alert(t('alertCancelReqError') + (err.message || err));
     }
   };
 
@@ -740,17 +764,17 @@ const UserDashboard = () => {
     if (!user || !user.tenant_id) return;
 
     if (!startDate) {
-      alert('開始日を入力してください');
+      alert(t('alertEnterStartDate'));
       return;
     }
 
     if (leaveType !== '打刻修正') {
       if (!endDate) {
-        alert('終了日を入力してください');
+        alert(t('alertEnterEndDate'));
         return;
       }
       if (startDate > endDate) {
-        alert('開始日は終了日以前の日付を指定してください');
+        alert(t('alertDateOrderError'));
         return;
       }
     }
@@ -760,7 +784,7 @@ const UserDashboard = () => {
       const totalBalance = (Number(user.paid_leave_balance) || 0) + (Number(user.paid_leave_carryover) || 0);
       const remainingDays = Math.max(0, totalBalance - (userTotalTakenLeaveDays || 0));
       if (remainingDays <= 0) {
-        alert('⚠️ 現在、有給休暇の残日数が0日のため申請できません。\nシフトの調整や公休・欠勤の申請については、店長・管理者までご相談ください。');
+        alert(t('alertNoPaidLeave'));
         return;
       }
     }
@@ -792,7 +816,7 @@ const UserDashboard = () => {
         }
 
         if (isClosed) {
-          alert(`⚠️ 対象月（${targetYearMonth}度）は全社勤怠締めが確定・ロックされているため、新規申請や打刻修正は提出できません。\n修正が必要な場合は、会社管理者までご連絡ください。`);
+          alert(t('alertMonthClosed', { ym: targetYearMonth }));
           setIsSubmittingLeave(false);
           return;
         }
@@ -837,7 +861,7 @@ const UserDashboard = () => {
       const { error } = await supabase.from('leave_requests').insert(baseInsertPayload);
       if (error) throw error;
       
-      alert('申請を送信しました。（※管理者に通知メールが送信されます）');
+      alert(t('alertReqSubmitted'));
       
       // Reset form
       setLeaveType('有給休暇（全休）');
@@ -848,7 +872,7 @@ const UserDashboard = () => {
       setCompressedFile(null);
     } catch (err: any) {
       console.error('Leave Request Error:', err);
-      alert('申請の送信に失敗しました。\nエラー詳細: ' + (err.message || JSON.stringify(err)));
+      alert(t('alertReqSubmitError') + (err.message || JSON.stringify(err)));
     } finally {
       setIsSubmittingLeave(false);
     }
@@ -923,7 +947,10 @@ const UserDashboard = () => {
     // 💡 すでに退勤済またはレコードが存在する場合の確認
     if (status === '退勤済' || currentRecord?.check_out_time) {
       const confirmReset = window.confirm(
-        `本日はすでに退勤記録（出勤: ${currentRecord?.check_in_time?.substring(0, 5) || '--:--'} / 退勤: ${currentRecord?.check_out_time?.substring(0, 5) || '--:--'}）が存在します。\n\n本日の打刻を更新し、ただいまの時刻で新しく出勤打刻を記録しますか？\n（※「OK」を押すと現在時刻で出勤できます）`
+        t('confirmRePunchIn', {
+          in: currentRecord?.check_in_time?.substring(0, 5) || '--:--',
+          out: currentRecord?.check_out_time?.substring(0, 5) || '--:--',
+        })
       );
       if (!confirmReset) return;
     }
@@ -936,19 +963,19 @@ const UserDashboard = () => {
 
     // 📱 スマートフォンの場合はGPS位置情報の取得を試行（取得失敗時はフェイルセーフ確認）
     if (isMobile) {
-      setGpsStatusText('📍 スマートフォンGPS位置情報を取得中...');
+      setGpsStatusText(t('gpsFetching'));
       try {
         gpsData = await getGpsPosition();
       } catch (err: any) {
         const proceedWithoutGps = window.confirm(
-          `${err.message || '位置情報の取得に失敗しました。'}\n（LINE内ブラウザや屋内では取得できない場合があります）\n\n位置情報なしでこのまま出勤打刻を記録しますか？`
+          t('confirmProceedNoGpsIn', { msg: err.message || t('gpsErrorDefault') })
         );
         if (!proceedWithoutGps) {
           setIsPunching(false);
           setGpsStatusText(null);
           setGpsErrorModal({
             isOpen: true,
-            message: err.message || '位置情報が取得できませんでした。'
+            message: err.message || t('gpsErrorDefault')
           });
           return;
         }
@@ -956,7 +983,7 @@ const UserDashboard = () => {
       }
     }
 
-    setGpsStatusText('⏳ 出勤データを登録中...');
+    setGpsStatusText(t('punchInSaving'));
     const today = new Date().toLocaleDateString('en-CA');
     const now = new Date().toLocaleTimeString('en-GB'); // HH:mm:ss
 
@@ -1043,13 +1070,13 @@ const UserDashboard = () => {
       setCurrentRecord(insertedData);
       setStatus('勤務中');
 
-      let successMsg = '出勤を記録しました！本日もお疲れ様です。';
+      let successMsg = t('alertPunchInSuccess');
       if (gpsData) {
-        successMsg += `\n📍 位置情報（精度: ±${gpsData.accuracy}m）を記録しました。`;
+        successMsg += t('alertGpsRecorded', { acc: gpsData.accuracy });
       }
       alert(successMsg);
     } catch (err: any) {
-      alert('出勤打刻エラー: ' + (err.message || err));
+      alert(t('alertPunchInError') + (err.message || err));
     } finally {
       setIsPunching(false);
       setGpsStatusText(null);
@@ -1059,7 +1086,7 @@ const UserDashboard = () => {
   // ↩️ 退勤を取り消して勤務中に戻す
   const handleUndoPunchOut = async () => {
     if (!user || !currentRecord || isPunching) return;
-    if (!window.confirm('退勤打刻を取り消して、再度「勤務中」ステータスに戻しますか？\n※退勤時刻がクリアされ、引き続き勤務中としてカウントされます。')) return;
+    if (!window.confirm(t('confirmUndoOut'))) return;
 
     setIsPunching(true);
     try {
@@ -1094,9 +1121,9 @@ const UserDashboard = () => {
       }
 
       setStatus('勤務中');
-      alert('退勤を取り消しました。ステータスを「勤務中」に戻しました。');
+      alert(t('alertUndoOutDone'));
     } catch (err: any) {
-      alert('退勤取消エラー: ' + (err.message || err));
+      alert(t('alertUndoOutError') + (err.message || err));
     } finally {
       setIsPunching(false);
     }
@@ -1105,7 +1132,7 @@ const UserDashboard = () => {
   // 🔄 本日の打刻データを完全にリセットして未出勤に戻す
   const handleResetTodayRecord = async () => {
     if (!user || !currentRecord || isPunching) return;
-    if (!window.confirm('本日の出退勤打刻データをリセットし、「未出勤」状態に戻しますか？\n\n※テスト打刻のやり直しや、誤って記録されたデータを消去して最初から出勤し直すことができます。')) return;
+    if (!window.confirm(t('confirmResetToday'))) return;
 
     setIsPunching(true);
     try {
@@ -1123,9 +1150,9 @@ const UserDashboard = () => {
 
       setStatus('未出勤');
       setCurrentRecord(null);
-      alert('本日の打刻データをリセットしました。「未出勤」に戻りましたので、新たに出勤打刻が可能です！');
+      alert(t('alertResetTodayDone'));
     } catch (err: any) {
-      alert('打刻リセットエラー: ' + (err.message || err));
+      alert(t('alertResetTodayError') + (err.message || err));
     } finally {
       setIsPunching(false);
     }
@@ -1134,7 +1161,7 @@ const UserDashboard = () => {
   // ↩️ 出勤を取り消して未出勤に戻す
   const handleUndoPunchIn = async () => {
     if (!user || !currentRecord || isPunching) return;
-    if (!window.confirm('出勤打刻を取り消して、「未出勤」状態に戻しますか？\n※押し間違いの際に直前の出勤を取り消せます。')) return;
+    if (!window.confirm(t('confirmUndoIn'))) return;
 
     setIsPunching(true);
     try {
@@ -1152,9 +1179,9 @@ const UserDashboard = () => {
 
       setStatus('未出勤');
       setCurrentRecord(null);
-      alert('出勤を取り消しました。「未出勤」状態に戻りました。');
+      alert(t('alertUndoInDone'));
     } catch (err: any) {
-      alert('出勤取消エラー: ' + (err.message || err));
+      alert(t('alertUndoInError') + (err.message || err));
     } finally {
       setIsPunching(false);
     }
@@ -1171,19 +1198,19 @@ const UserDashboard = () => {
 
     // 📱 スマートフォンの場合はGPS位置情報の取得を試行（取得失敗時はフェイルセーフ確認）
     if (isMobile) {
-      setGpsStatusText('📍 スマートフォンGPS位置情報を取得中...');
+      setGpsStatusText(t('gpsFetching'));
       try {
         gpsData = await getGpsPosition();
       } catch (err: any) {
         const proceedWithoutGps = window.confirm(
-          `${err.message || '位置情報の取得に失敗しました。'}\n（LINE内ブラウザや屋内では取得できない場合があります）\n\n位置情報なしでこのまま退勤打刻を記録しますか？`
+          t('confirmProceedNoGpsOut', { msg: err.message || t('gpsErrorDefault') })
         );
         if (!proceedWithoutGps) {
           setIsPunching(false);
           setGpsStatusText(null);
           setGpsErrorModal({
             isOpen: true,
-            message: err.message || '位置情報が取得できませんでした。'
+            message: err.message || t('gpsErrorDefault')
           });
           return;
         }
@@ -1191,7 +1218,7 @@ const UserDashboard = () => {
       }
     }
 
-    setGpsStatusText('⏳ 退勤データを登録中...');
+    setGpsStatusText(t('punchOutSaving'));
     const now = new Date().toLocaleTimeString('en-GB');
 
     const updatePayload: any = {
@@ -1241,13 +1268,13 @@ const UserDashboard = () => {
       setCurrentRecord(updatedData);
       setStatus('退勤済');
 
-      let successMsg = '退勤を記録しました！お疲れ様でした。';
+      let successMsg = t('alertPunchOutSuccess');
       if (gpsData) {
-        successMsg += `\n📍 位置情報（精度: ±${gpsData.accuracy}m）を記録しました。`;
+        successMsg += t('alertGpsRecorded', { acc: gpsData.accuracy });
       }
       alert(successMsg);
     } catch (err: any) {
-      alert('退勤打刻エラー: ' + (err.message || err));
+      alert(t('alertPunchOutError') + (err.message || err));
     } finally {
       setIsPunching(false);
       setGpsStatusText(null);
@@ -1257,88 +1284,90 @@ const UserDashboard = () => {
   // ブラウザタブのタイトルを動的に更新
   useEffect(() => {
     const titles: Record<string, string> = {
-      home: 'ホーム（打刻） | みんなの らくまる労務',
-      attendance: '月次勤怠・有給照会 | みんなの らくまる労務',
-      payslips: 'Web給与明細・源泉徴収票・労務書類 | みんなの らくまる労務',
-      requests: '各種申請 | みんなの らくまる労務',
-      approvals: '部下からの申請承認 | みんなの らくまる労務',
-      rules_ai: '🤖 社内規定AI相談 | みんなの らくまる労務'
+      home: `${t('navHome')} | みんなの らくまる労務`,
+      attendance: `${t('navAttendance')} | みんなの らくまる労務`,
+      shifts: `${t('navShifts')} | みんなの らくまる労務`,
+      payslips: `${t('navPayslips')} | みんなの らくまる労務`,
+      requests: `${t('navRequests')} | みんなの らくまる労務`,
+      approvals: `${t('navApprovals')} | みんなの らくまる労務`,
+      rules_ai: `🤖 ${t('navRulesAi')} | みんなの らくまる労務`
     };
     document.title = titles[activeTab] || 'みんなの らくまる労務';
-  }, [activeTab]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, lang]);
 
   return (
-    <div className="min-h-screen bg-gray-50 flex flex-col md:flex-row print:block print:h-auto print:overflow-visible">
+    <div className="min-h-screen bg-gray-50 flex flex-col md:flex-row overflow-x-hidden print:block print:h-auto print:overflow-visible">
       {/* Sidebar */}
-      <div className="w-full md:w-64 bg-slate-800 text-white flex flex-col print:hidden">
-        <div className="p-4 text-xl font-bold border-b border-slate-700">
-          {user ? `${user.name} さん` : '読み込み中...'}
+      <div className="w-full md:w-64 bg-slate-800 text-white flex flex-col shrink-0 print:hidden">
+        <div className="px-4 py-3 md:p-4 text-base md:text-xl font-bold border-b border-slate-700 truncate">
+          {user ? `${user.name}${t('honorificSuffix')}` : t('loading')}
         </div>
-        <nav className="flex-1 p-4 flex md:flex-col space-x-2 md:space-x-0 md:space-y-2 overflow-x-auto">
+        <nav className="flex-1 p-2.5 md:p-4 flex md:flex-col gap-1.5 md:gap-2 overflow-x-auto">
           <button 
             onClick={() => setActiveTab('home')}
-            className={`flex items-center w-full p-2 rounded transition-colors whitespace-nowrap ${activeTab === 'home' ? 'bg-slate-600' : 'hover:bg-slate-700'}`}
+            className={`flex items-center w-auto md:w-full px-3 py-2 rounded-lg text-xs md:text-sm transition-colors whitespace-nowrap shrink-0 ${activeTab === 'home' ? 'bg-slate-600 font-bold' : 'hover:bg-slate-700'}`}
           >
-            <Clock className="mr-3 h-5 w-5" />
-            ホーム（打刻）
+            <Clock className="mr-2 md:mr-3 h-4 w-4 md:h-5 md:w-5 shrink-0" />
+            {t('navHome')}
           </button>
           <button 
             onClick={() => setActiveTab('attendance')}
-            className={`flex items-center w-full p-2 rounded transition-colors whitespace-nowrap ${activeTab === 'attendance' ? 'bg-slate-600' : 'hover:bg-slate-700'}`}
+            className={`flex items-center w-auto md:w-full px-3 py-2 rounded-lg text-xs md:text-sm transition-colors whitespace-nowrap shrink-0 ${activeTab === 'attendance' ? 'bg-slate-600 font-bold' : 'hover:bg-slate-700'}`}
           >
-            <Calendar className="mr-3 h-5 w-5 text-blue-400" />
-            月次勤怠・有給照会
+            <Calendar className="mr-2 md:mr-3 h-4 w-4 md:h-5 md:w-5 text-blue-400 shrink-0" />
+            {t('navAttendance')}
           </button>
           <button 
             onClick={() => {
               setActiveTab('shifts');
               fetchMyShifts();
             }}
-            className={`flex items-center w-full p-2 rounded transition-colors whitespace-nowrap ${activeTab === 'shifts' ? 'bg-indigo-600 font-bold text-white shadow-sm' : 'hover:bg-slate-700 text-indigo-200'}`}
+            className={`flex items-center w-auto md:w-full px-3 py-2 rounded-lg text-xs md:text-sm transition-colors whitespace-nowrap shrink-0 ${activeTab === 'shifts' ? 'bg-indigo-600 font-bold text-white shadow-sm' : 'hover:bg-slate-700 text-indigo-200'}`}
           >
-            <Calendar className="mr-3 h-5 w-5 text-indigo-400" />
-            シフト希望・確定シフト
+            <Calendar className="mr-2 md:mr-3 h-4 w-4 md:h-5 md:w-5 text-indigo-400 shrink-0" />
+            {t('navShifts')}
           </button>
 
           <button 
             onClick={() => setActiveTab('payslips')}
-            className={`flex items-center w-full p-2 rounded transition-colors whitespace-nowrap ${activeTab === 'payslips' ? 'bg-emerald-700 font-bold text-white shadow-sm' : 'hover:bg-slate-700 text-emerald-300'}`}
+            className={`flex items-center w-auto md:w-full px-3 py-2 rounded-lg text-xs md:text-sm transition-colors whitespace-nowrap shrink-0 ${activeTab === 'payslips' ? 'bg-emerald-700 font-bold text-white shadow-sm' : 'hover:bg-slate-700 text-emerald-300'}`}
           >
-            <FileText className="mr-3 h-5 w-5 text-emerald-400" />
-            📄 Web給与明細・源泉徴収票・書類
+            <FileText className="mr-2 md:mr-3 h-4 w-4 md:h-5 md:w-5 text-emerald-400 shrink-0" />
+            {t('navPayslips')}
           </button>
 
           <button 
             onClick={() => setActiveTab('requests')}
-            className={`flex items-center w-full p-2 rounded transition-colors whitespace-nowrap ${activeTab === 'requests' ? 'bg-slate-600' : 'hover:bg-slate-700'}`}
+            className={`flex items-center w-auto md:w-full px-3 py-2 rounded-lg text-xs md:text-sm transition-colors whitespace-nowrap shrink-0 ${activeTab === 'requests' ? 'bg-slate-600 font-bold' : 'hover:bg-slate-700'}`}
           >
-            <FileText className="mr-3 h-5 w-5" />
-            各種申請
+            <FileText className="mr-2 md:mr-3 h-4 w-4 md:h-5 md:w-5 shrink-0" />
+            {t('navRequests')}
           </button>
           <button 
             onClick={() => setActiveTab('approvals')}
-            className={`flex items-center w-full p-2 rounded transition-colors whitespace-nowrap ${activeTab === 'approvals' ? 'bg-slate-600' : 'hover:bg-slate-700'}`}
+            className={`flex items-center w-auto md:w-full px-3 py-2 rounded-lg text-xs md:text-sm transition-colors whitespace-nowrap shrink-0 gap-2 ${activeTab === 'approvals' ? 'bg-slate-600 font-bold' : 'hover:bg-slate-700'}`}
           >
-            <UserCheck className="mr-3 h-5 w-5" />
-            部下からの申請承認
-            <span className="ml-auto bg-red-500 text-xs py-1 px-2 rounded-full">{pendingApprovals.length}</span>
+            <UserCheck className="h-4 w-4 md:h-5 md:w-5 shrink-0" />
+            <span>{t('navApprovals')}</span>
+            <span className="md:ml-auto bg-red-500 text-[10px] md:text-xs py-0.5 px-2 rounded-full">{pendingApprovals.length}</span>
           </button>
 
           <button 
             onClick={() => setActiveTab('rules_ai')}
-            className={`flex items-center w-full p-2 rounded transition-colors whitespace-nowrap ${activeTab === 'rules_ai' ? 'bg-gradient-to-r from-blue-600 to-indigo-600 font-bold text-white shadow-sm' : 'hover:bg-slate-700 text-blue-200'}`}
+            className={`flex items-center w-auto md:w-full px-3 py-2 rounded-lg text-xs md:text-sm transition-colors whitespace-nowrap shrink-0 ${activeTab === 'rules_ai' ? 'bg-gradient-to-r from-blue-600 to-indigo-600 font-bold text-white shadow-sm' : 'hover:bg-slate-700 text-blue-200'}`}
           >
-            <Bot className="mr-3 h-5 w-5 text-cyan-300 animate-pulse" />
-            社内規定AI相談
+            <Bot className="mr-2 md:mr-3 h-4 w-4 md:h-5 md:w-5 text-cyan-300 animate-pulse shrink-0" />
+            {t('navRulesAi')}
           </button>
           
           {user?.role === 'admin' && (
             <button 
               onClick={() => navigate('/kintai/admin')}
-              className="flex items-center w-full p-2 mt-4 rounded transition-colors whitespace-nowrap text-blue-300 hover:bg-slate-700"
+              className="flex items-center w-auto md:w-full px-3 py-2 md:mt-4 rounded-lg text-xs md:text-sm transition-colors whitespace-nowrap shrink-0 text-blue-300 hover:bg-slate-700"
             >
-              <Settings className="mr-3 h-5 w-5" />
-              管理ダッシュボードへ
+              <Settings className="mr-2 md:mr-3 h-4 w-4 md:h-5 md:w-5 shrink-0" />
+              {t('navAdmin')}
             </button>
           )}
         </nav>
@@ -1350,39 +1379,56 @@ const UserDashboard = () => {
             }}
             className="flex items-center w-full p-2 hover:bg-slate-700 rounded transition-colors"
           >
-            <LogOut className="mr-3 h-5 w-5" />
-            ログアウト
+            <LogOut className="mr-3 h-5 w-5 shrink-0" />
+            {t('logout')}
           </button>
         </div>
       </div>
 
       {/* Main Content */}
-      <div className="flex-1 overflow-auto relative flex flex-col print:h-auto print:overflow-visible">
-        {/* Top App Bar (全システム統一) */}
-        <header className="bg-white/90 backdrop-blur-md border-b border-slate-200 px-6 py-3 flex items-center justify-between sticky top-0 z-30 shadow-xs print:hidden">
-          <div className="flex items-center space-x-3">
+      <div className="flex-1 min-w-0 overflow-x-hidden overflow-y-auto relative flex flex-col print:h-auto print:overflow-visible">
+        {/* Top App Bar (全システム統一 + 多言語切替) */}
+        <header className="bg-white/90 backdrop-blur-md border-b border-slate-200 px-2.5 sm:px-6 py-2.5 flex items-center justify-between gap-1.5 sm:gap-2 sticky top-0 z-30 shadow-xs print:hidden">
+          <div className="flex items-center space-x-1.5 sm:space-x-3 min-w-0">
             <button
               onClick={() => navigate('/portal')}
-              className="p-2 hover:bg-slate-100 rounded-xl text-slate-600 transition flex items-center gap-1 text-xs font-bold cursor-pointer"
-              title="ポータルに戻る"
+              className="p-1.5 sm:p-2 hover:bg-slate-100 rounded-xl text-slate-600 transition flex items-center gap-1 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
+              title={t('portalTitle')}
             >
-              <ArrowLeft className="w-4 h-4" />
-              ポータル
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">{t('portal')}</span>
             </button>
-            <div className="h-4 w-px bg-slate-200" />
-            <div className="text-xs font-bold text-slate-500">
-              勤怠・有給管理
+            <div className="h-4 w-px bg-slate-200 hidden sm:block" />
+            <div className="text-xs font-bold text-slate-500 truncate hidden sm:block">
+              {t('appTitle')}
             </div>
           </div>
 
-          <div className="flex items-center space-x-3">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+            {/* 🌐 ワンタップ7言語切替セレクタ */}
+            <div className="relative flex items-center bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-xl px-2 py-1 transition shadow-2xs max-w-[130px] sm:max-w-none">
+              <Globe className="w-3.5 h-3.5 text-indigo-600 shrink-0 mr-1" />
+              <select
+                aria-label={t('langLabel')}
+                value={lang}
+                onChange={(e) => handleChangeLang(e.target.value as AttendanceLang)}
+                className="bg-transparent text-xs font-bold text-indigo-900 focus:outline-none cursor-pointer pr-0.5 w-full truncate"
+              >
+                {ATTENDANCE_LANG_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.flag} {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <button
               onClick={() => setIsHelpOpen(true)}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 px-3.5 py-1.5 rounded-xl flex items-center space-x-1.5 transition font-bold text-xs shadow-xs cursor-pointer"
-              title="打刻・有給申請・給与明細の使い方を見る"
+              className="bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 px-2 sm:px-3.5 py-1.5 rounded-xl flex items-center space-x-1 transition font-bold text-xs shadow-xs cursor-pointer whitespace-nowrap shrink-0"
+              title={t('helpGuide')}
             >
               <span className="text-sm">❓</span>
-              <span>使い方ガイド</span>
+              <span className="hidden sm:inline">{t('helpGuide')}</span>
             </button>
             <AppSwitcher currentApp="kintai" role={user?.role === 'admin' ? 'admin' : 'user'} />
             <button
@@ -1390,8 +1436,8 @@ const UserDashboard = () => {
                 await supabase.auth.signOut();
                 navigate('/');
               }}
-              className="p-2 rounded-full hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer"
-              title="ログアウト"
+              className="p-1.5 sm:p-2 rounded-full hover:bg-rose-50 text-slate-400 hover:text-rose-600 transition cursor-pointer shrink-0"
+              title={t('logout')}
             >
               <LogOut className="w-5 h-5" />
             </button>
@@ -1407,35 +1453,35 @@ const UserDashboard = () => {
               <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6 flex flex-col items-center justify-center relative">
                 {/* 端末打刻モードバッジ */}
                 {isMobile ? (
-                  <div className="mb-3 px-3 py-1 bg-indigo-50 border border-indigo-200 rounded-full flex items-center gap-1.5 text-xs text-indigo-900 font-bold shadow-2xs">
-                    <Smartphone className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>📱 スマホ打刻モード（📍 GPS位置情報・不正防止連動）</span>
+                  <div className="mb-3 px-3 py-1 bg-indigo-50 border border-indigo-200 rounded-full flex items-center gap-1.5 text-xs text-indigo-900 font-bold shadow-2xs text-center">
+                    <Smartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                    <span>{t('mobileModeBadge')}</span>
                   </div>
                 ) : (
                   <div className="mb-3 px-3 py-1 bg-slate-100 border border-slate-200 rounded-full flex items-center gap-1.5 text-xs text-slate-600 font-bold">
-                    <Laptop className="w-3.5 h-3.5 text-slate-500" />
-                    <span>💻 PC打刻モード</span>
+                    <Laptop className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                    <span>{t('pcModeBadge')}</span>
                   </div>
                 )}
 
-                <h2 className="text-gray-500 font-medium mb-1">現在時刻</h2>
-                <div className="text-5xl font-bold text-gray-800 tracking-wider mb-5 tabular-nums">
+                <h2 className="text-gray-500 font-medium mb-1">{t('currentTime')}</h2>
+                <div className="text-4xl sm:text-5xl font-bold text-gray-800 tracking-wider mb-5 tabular-nums">
                   {currentTime.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
                 </div>
 
                 {/* GPS取得中インジケータ */}
                 {isPunching && gpsStatusText && (
                   <div className="w-full mb-3 p-2.5 bg-blue-50 border border-blue-200 rounded-xl flex items-center justify-center gap-2 text-xs font-bold text-blue-900 animate-pulse shadow-xs">
-                    <Loader2 className="w-4 h-4 text-blue-600 animate-spin" />
+                    <Loader2 className="w-4 h-4 text-blue-600 animate-spin shrink-0" />
                     <span>{gpsStatusText}</span>
                   </div>
                 )}
                 
-                <div className="flex w-full space-x-4">
+                <div className="flex w-full gap-3 sm:gap-4">
                   <button 
                     onClick={handlePunchIn} 
                     disabled={status === '勤務中' || isPunching}
-                    className={`flex-1 py-3.5 rounded-xl font-black text-lg transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md ${
+                    className={`flex-1 py-3.5 px-2 rounded-xl font-black text-base sm:text-lg transition flex items-center justify-center gap-1.5 cursor-pointer shadow-md ${
                       status === '退勤済'
                         ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-emerald-200 ring-2 ring-emerald-300'
                         : 'bg-blue-600 hover:bg-blue-700 text-white disabled:opacity-40 disabled:cursor-not-allowed shadow-blue-200'
@@ -1444,76 +1490,74 @@ const UserDashboard = () => {
                     {isPunching && status !== '勤務中' ? (
                       <Loader2 className="w-5 h-5 animate-spin" />
                     ) : status === '退勤済' ? (
-                      '🔄 再出勤 / やり直し'
+                      t('rePunchIn')
                     ) : (
-                      '出勤'
+                      t('punchIn')
                     )}
                   </button>
                   <button 
                     onClick={handlePunchOut} 
                     disabled={status !== '勤務中' || isPunching}
-                    className="flex-1 bg-orange-500 text-white py-3.5 rounded-xl font-black text-lg hover:bg-orange-600 disabled:opacity-40 transition flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-md shadow-orange-200"
+                    className="flex-1 bg-orange-500 text-white py-3.5 px-2 rounded-xl font-black text-base sm:text-lg hover:bg-orange-600 disabled:opacity-40 transition flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-md shadow-orange-200"
                   >
                     {isPunching && status === '勤務中' ? (
                       <Loader2 className="w-5 h-5 animate-spin" />
                     ) : (
-                      '退勤'
+                      t('punchOut')
                     )}
                   </button>
                 </div>
                 
                 <div className="mt-4 flex flex-col space-y-3 items-center text-sm text-gray-600 w-full">
-                  <div className="flex items-center">
-                    <span className="mr-2">現在のステータス:</span>
-                    <span className={`px-3 py-1 rounded-full font-bold ${
+                  <div className="flex items-center flex-wrap justify-center gap-2">
+                    <span>{t('currentStatus')}</span>
+                    <span className={`px-3 py-1 rounded-full font-bold whitespace-nowrap ${
                       status === '未出勤' ? 'bg-gray-100 text-gray-600' :
                       status === '勤務中' ? 'bg-blue-100 text-blue-700' :
                       'bg-orange-100 text-orange-700'
                     }`}>
-                      {status}
+                      {translateAttendanceStatus(status, lang)}
                     </span>
                   </div>
                   {(currentRecord?.check_in_time || currentRecord?.check_out_time) && (
                     <div className="flex space-x-6 bg-gray-50 px-4 py-3 rounded-xl border border-gray-200 w-full justify-center">
                       {currentRecord?.check_in_time && (
                         <div className="flex flex-col items-center">
-                          <span className="text-xs text-gray-500 font-medium">出勤時間</span>
+                          <span className="text-xs text-gray-500 font-medium">{t('checkInTime')}</span>
                           <span className="font-black text-gray-900 text-lg">{currentRecord.check_in_time.substring(0, 5)}</span>
                           {currentRecord?.check_in_lat && currentRecord?.check_in_lng ? (
                             <a
                               href={`https://www.google.com/maps?q=${currentRecord.check_in_lat},${currentRecord.check_in_lng}`}
                               target="_blank"
                               rel="noreferrer"
-                              className="mt-1 inline-flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-800 font-bold bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-md border border-blue-200 transition"
-                              title="出勤打刻した場所をGoogleマップで確認"
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] text-blue-600 hover:text-blue-800 font-bold bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded-md border border-blue-200 transition whitespace-nowrap"
                             >
                               <MapPin className="w-3 h-3 text-blue-600 shrink-0" />
-                              <span>📍 GPS位置確認</span>
+                              <span>{t('gpsCheck')}</span>
                               <ExternalLink className="w-2.5 h-2.5 text-blue-400" />
                             </a>
                           ) : currentRecord?.check_in_device === 'pc' ? (
-                            <span className="text-[10px] text-slate-400 font-medium mt-0.5">💻 PC打刻</span>
+                            <span className="text-[10px] text-slate-400 font-medium mt-0.5">{t('pcPunch')}</span>
                           ) : null}
                         </div>
                       )}
                       {currentRecord?.check_out_time && (
                         <div className="flex flex-col items-center border-l pl-6 border-gray-300">
-                          <span className="text-xs text-gray-500 font-medium">退勤時間</span>
+                          <span className="text-xs text-gray-500 font-medium">{t('checkOutTime')}</span>
                           <span className="font-black text-gray-900 text-lg">{currentRecord.check_out_time.substring(0, 5)}</span>
                           {currentRecord?.check_out_lat && currentRecord?.check_out_lng ? (
                             <a
                               href={`https://www.google.com/maps?q=${currentRecord.check_out_lat},${currentRecord.check_out_lng}`}
                               target="_blank"
                               rel="noreferrer"
-                              className="mt-1 inline-flex items-center gap-1 text-[11px] text-orange-600 hover:text-orange-800 font-bold bg-orange-50 hover:bg-orange-100 px-2 py-0.5 rounded-md border border-orange-200 transition"
-                              title="退勤打刻した場所をGoogleマップで確認"
+                              className="mt-1 inline-flex items-center gap-1 text-[11px] text-orange-600 hover:text-orange-800 font-bold bg-orange-50 hover:bg-orange-100 px-2 py-0.5 rounded-md border border-orange-200 transition whitespace-nowrap"
                             >
                               <MapPin className="w-3 h-3 text-orange-600 shrink-0" />
-                              <span>📍 GPS位置確認</span>
+                              <span>{t('gpsCheck')}</span>
                               <ExternalLink className="w-2.5 h-2.5 text-orange-400" />
                             </a>
                           ) : currentRecord?.check_out_device === 'pc' ? (
-                            <span className="text-[10px] text-slate-400 font-medium mt-0.5">💻 PC打刻</span>
+                            <span className="text-[10px] text-slate-400 font-medium mt-0.5">{t('pcPunch')}</span>
                           ) : null}
                         </div>
                       )}
@@ -1525,28 +1569,26 @@ const UserDashboard = () => {
                     <div className="mt-2 p-3 bg-amber-50/90 border border-amber-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-2.5 w-full shadow-2xs">
                       <span className="text-xs text-amber-900 font-bold flex items-center gap-1">
                         <span>💡</span>
-                        <span>打刻の取り消し・やり直し：</span>
+                        <span>{t('rescueLabel')}</span>
                       </span>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-center gap-2">
                         <button
                           type="button"
                           onClick={handleUndoPunchOut}
                           disabled={isPunching}
-                          className="text-xs text-indigo-700 hover:text-indigo-900 font-bold bg-white hover:bg-indigo-50 px-3 py-1.5 rounded-lg border border-indigo-200 transition flex items-center gap-1 cursor-pointer shadow-2xs"
-                          title="退勤を取り消して「勤務中」に戻します"
+                          className="text-xs text-indigo-700 hover:text-indigo-900 font-bold bg-white hover:bg-indigo-50 px-3 py-1.5 rounded-lg border border-indigo-200 transition flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap"
                         >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>退勤を取り消す</span>
+                          <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                          <span>{t('undoPunchOut')}</span>
                         </button>
                         <button
                           type="button"
                           onClick={handleResetTodayRecord}
                           disabled={isPunching}
-                          className="text-xs text-slate-600 hover:text-slate-900 font-bold bg-white hover:bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-300 transition flex items-center gap-1 cursor-pointer shadow-2xs"
-                          title="本日の打刻データを消去し、最初から出勤し直します"
+                          className="text-xs text-slate-600 hover:text-slate-900 font-bold bg-white hover:bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-300 transition flex items-center gap-1 cursor-pointer shadow-2xs whitespace-nowrap"
                         >
                           <span>🔄</span>
-                          <span>打刻リセット</span>
+                          <span>{t('resetToday')}</span>
                         </button>
                       </div>
                     </div>
@@ -1559,10 +1601,9 @@ const UserDashboard = () => {
                         onClick={handleUndoPunchIn}
                         disabled={isPunching}
                         className="text-xs text-slate-400 hover:text-rose-600 font-medium hover:underline transition flex items-center gap-1 cursor-pointer"
-                        title="出勤打刻をキャンセルして「未出勤」に戻します"
                       >
-                        <RotateCcw className="w-3 h-3" />
-                        <span>出勤を取り消す（押し間違い時）</span>
+                        <RotateCcw className="w-3 h-3 shrink-0" />
+                        <span>{t('undoPunchIn')}</span>
                       </button>
                     </div>
                   )}
@@ -1571,66 +1612,66 @@ const UserDashboard = () => {
 
               {/* Leave Balance */}
               <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-                <h2 className="text-lg font-medium text-gray-800 mb-4 border-b pb-2">有給休暇・代休 残数</h2>
+                <h2 className="text-lg font-medium text-gray-800 mb-4 border-b pb-2">{t('leaveBalanceTitle')}</h2>
                 
                 <div className="space-y-4">
-                  <div className="flex justify-between items-center bg-blue-50 p-3 rounded-xl border border-blue-100">
-                    <span className="font-bold text-blue-900 text-sm">有給休暇（今年度付与分）</span>
-                    <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                  <div className="flex justify-between items-center gap-2 bg-blue-50 p-3 rounded-xl border border-blue-100">
+                    <span className="font-bold text-blue-900 text-sm">{t('leaveGrantedThisYear')}</span>
+                    <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                       <span className="text-2xl font-black text-blue-700">{user?.paid_leave_balance || 0}</span>
-                      <span className="text-xs font-bold text-blue-600">日</span>
+                      <span className="text-xs font-bold text-blue-600">{t('unitDay')}</span>
                     </div>
                   </div>
-                  <div className="flex justify-between items-center bg-gray-50 p-3 rounded-xl border border-gray-200">
-                    <span className="font-bold text-gray-700 text-sm">有給休暇（前年度繰越分）</span>
-                    <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                  <div className="flex justify-between items-center gap-2 bg-gray-50 p-3 rounded-xl border border-gray-200">
+                    <span className="font-bold text-gray-700 text-sm">{t('leaveCarryover')}</span>
+                    <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                       <span className="text-xl font-black text-gray-700">{user?.paid_leave_carryover || 0}</span>
-                      <span className="text-xs font-bold text-gray-500">日</span>
+                      <span className="text-xs font-bold text-gray-500">{t('unitDay')}</span>
                     </div>
                   </div>
-                  <div className="flex justify-between items-center bg-amber-50 p-3 rounded-xl border border-amber-200">
-                    <span className="font-bold text-amber-900 text-sm">有給休暇（消化済日数）</span>
-                    <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                  <div className="flex justify-between items-center gap-2 bg-amber-50 p-3 rounded-xl border border-amber-200">
+                    <span className="font-bold text-amber-900 text-sm">{t('leaveTaken')}</span>
+                    <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                       <span className="text-xl font-black text-amber-800">{userTotalTakenLeaveDays}</span>
-                      <span className="text-xs font-bold text-amber-700">日</span>
+                      <span className="text-xs font-bold text-amber-700">{t('unitDay')}</span>
                     </div>
                   </div>
-                  <div className="flex justify-between items-center bg-emerald-50/60 p-3.5 rounded-xl border border-emerald-200">
-                    <span className="font-black text-emerald-950 text-sm">有給休暇（現在残日数）</span>
-                    <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                  <div className="flex justify-between items-center gap-2 bg-emerald-50/60 p-3.5 rounded-xl border border-emerald-200">
+                    <span className="font-black text-emerald-950 text-sm">{t('leaveRemaining')}</span>
+                    <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                       <span className="text-2xl font-black text-emerald-700">
                         {Math.max(0, ((user?.paid_leave_balance || 0) + (user?.paid_leave_carryover || 0)) - userTotalTakenLeaveDays)}
                       </span>
-                      <span className="text-xs font-bold text-emerald-600">日</span>
+                      <span className="text-xs font-bold text-emerald-600">{t('unitDay')}</span>
                     </div>
                   </div>
-                  <div className="flex justify-between items-center bg-slate-50 p-3 rounded-xl border border-slate-200">
-                    <span className="font-bold text-slate-700 text-sm">利用可能な代休</span>
-                    <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                  <div className="flex justify-between items-center gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <span className="font-bold text-slate-700 text-sm">{t('compLeaveAvailable')}</span>
+                    <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                       <span className="text-xl font-black text-slate-700">0</span>
-                      <span className="text-xs font-bold text-slate-500">日</span>
+                      <span className="text-xs font-bold text-slate-500">{t('unitDay')}</span>
                     </div>
                   </div>
 
                   {/* 本日の確定シフト予定 */}
-                  <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3.5 flex items-center justify-between">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-xs shadow-xs">
+                  <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
                         🗓️
                       </div>
-                      <div>
-                        <div className="text-[11px] font-bold text-indigo-900">本日のシフト予定</div>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-indigo-900">{t('todayShiftTitle')}</div>
                         <div className="text-xs font-black text-indigo-950 mt-0.5">
                           {todayShift ? (
                             todayShift.is_holiday ? (
-                              <span className="text-slate-600 bg-slate-200 px-2 py-0.5 rounded-md font-bold">公休日（休み）</span>
+                              <span className="text-slate-600 bg-slate-200 px-2 py-0.5 rounded-md font-bold">{t('shiftHoliday')}</span>
                             ) : (
                               <span className="text-indigo-700 font-mono text-sm font-bold">
-                                {todayShift.start_time ? `${todayShift.start_time.substring(0, 5)} 〜 ${todayShift.end_time?.substring(0, 5) || ''}` : '時間未定'} (出勤)
+                                {todayShift.start_time ? `${todayShift.start_time.substring(0, 5)} 〜 ${todayShift.end_time?.substring(0, 5) || ''}` : t('shiftTimeTbd')} {t('shiftWorkTag')}
                               </span>
                             )
                           ) : (
-                            <span className="text-gray-500 font-normal">通常カレンダー勤務</span>
+                            <span className="text-gray-500 font-normal">{t('normalCalendarWork')}</span>
                           )}
                         </div>
                       </div>
@@ -1640,21 +1681,27 @@ const UserDashboard = () => {
                         setActiveTab('shifts');
                         fetchMyShifts();
                       }}
-                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer"
+                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 underline cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      シフト希望・確認 &rarr;
+                      {t('shiftCheckLink')}
                     </button>
                   </div>
                   
                   <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-md flex items-start">
                     <CheckCircle className="text-yellow-600 w-5 h-5 mr-2 mt-0.5 flex-shrink-0" />
                     <p className="text-sm text-yellow-800">
-                      有給取得義務（年間5日）に対して、今年度現在 <strong>{userTakenLeaveDays}日</strong> 取得済みです。
+                      {t('annualObligationPrefix')}{' '}
+                      <strong>{userTakenLeaveDays} {t('unitDay')}</strong>{' '}
+                      {t('annualObligationTakenSuffix')}{' '}
                       {userTakenLeaveDays < 5 && (
-                        <span>期限までに残り <strong>{5 - userTakenLeaveDays}日</strong> の取得が必要です。</span>
+                        <span>
+                          {t('annualObligationRemainPrefix')}{' '}
+                          <strong>{5 - userTakenLeaveDays} {t('unitDay')}</strong>{' '}
+                          {t('annualObligationRemainSuffix')}
+                        </span>
                       )}
                       {userTakenLeaveDays >= 5 && (
-                        <span className="text-green-700 font-bold ml-1">義務日数をクリアしています。</span>
+                        <span className="text-green-700 font-bold ml-1">{t('annualObligationCleared')}</span>
                       )}
                     </p>
                   </div>
@@ -1665,22 +1712,22 @@ const UserDashboard = () => {
               <div className="md:col-span-2 bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 text-white rounded-xl shadow-md p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 border border-slate-700">
                 <div>
                   <div className="flex items-center space-x-2 text-indigo-300 text-sm font-semibold mb-1">
-                    <Calendar className="w-4 h-4" />
-                    <span>今月（{viewMonth.getFullYear()}年{viewMonth.getMonth() + 1}月度）の勤怠実績</span>
+                    <Calendar className="w-4 h-4 shrink-0" />
+                    <span>{t('monthlySummarySub', { ym: `${viewMonth.getFullYear()}/${viewMonth.getMonth() + 1}` })}</span>
                   </div>
                   <h3 className="text-2xl font-bold text-white tracking-wide">
-                    月次勤怠サマリー
+                    {t('monthlySummaryTitle')}
                   </h3>
                   <div className="flex flex-wrap gap-4 mt-4">
                     <div className="bg-white/10 backdrop-blur-sm px-4 py-2.5 rounded-lg border border-white/10">
-                      <span className="text-xs text-indigo-200 block">出勤日数</span>
+                      <span className="text-xs text-indigo-200 block">{t('workingDays')}</span>
                       <span className="text-xl font-bold text-white">
                         {monthlyRecords.filter(r => r.check_in_time).length}
-                        <span className="text-xs font-normal ml-1">日</span>
+                        <span className="text-xs font-normal ml-1">{t('unitDay')}</span>
                       </span>
                     </div>
                     <div className="bg-white/10 backdrop-blur-sm px-4 py-2.5 rounded-lg border border-white/10">
-                      <span className="text-xs text-indigo-200 block">総実働時間</span>
+                      <span className="text-xs text-indigo-200 block">{t('totalWorkHours')}</span>
                       <span className="text-xl font-bold text-emerald-300">
                         {(() => {
                           let mins = 0;
@@ -1703,7 +1750,7 @@ const UserDashboard = () => {
                       </span>
                     </div>
                     <div className="bg-white/10 backdrop-blur-sm px-4 py-2.5 rounded-lg border border-white/10">
-                      <span className="text-xs text-indigo-200 block">総残業時間</span>
+                      <span className="text-xs text-indigo-200 block">{t('totalOvertime')}</span>
                       <span className="text-xl font-bold text-amber-300">
                         {(() => {
                           let otMins = 0;
@@ -1729,44 +1776,44 @@ const UserDashboard = () => {
                   </div>
                 </div>
 
-                <div className="flex flex-col sm:flex-row md:flex-col gap-2 w-full md:w-auto">
+                <div className="flex flex-col gap-2 w-full md:w-auto">
                   <button 
                     onClick={() => {
                       setActiveTab('shifts');
                       fetchMyShifts();
                     }}
-                    className="bg-indigo-600 hover:bg-indigo-500 text-white font-black px-6 py-3 rounded-xl shadow-lg hover:shadow-indigo-500/50 transition-all flex items-center justify-center space-x-2 text-sm whitespace-nowrap cursor-pointer"
+                    className="bg-indigo-600 hover:bg-indigo-500 text-white font-black px-4 sm:px-6 py-3 rounded-xl shadow-lg hover:shadow-indigo-500/50 transition-all flex items-center justify-center gap-2 text-xs sm:text-sm text-center whitespace-normal sm:whitespace-nowrap cursor-pointer"
                   >
-                    <Calendar className="w-5 h-5" />
-                    <span>🗓️ シフト希望を提出する（カレンダー） ➔</span>
+                    <Calendar className="w-5 h-5 shrink-0" />
+                    <span>{t('quickShiftBtn')}</span>
                   </button>
                   <button 
                     onClick={() => setActiveTab('attendance')}
-                    className="bg-white/15 hover:bg-white/25 text-white font-bold px-4 py-2.5 rounded-lg transition-all flex items-center justify-center space-x-2 text-xs whitespace-nowrap cursor-pointer"
+                    className="bg-white/15 hover:bg-white/25 text-white font-bold px-4 py-2.5 rounded-lg transition-all flex items-center justify-center gap-2 text-xs text-center whitespace-normal sm:whitespace-nowrap cursor-pointer"
                   >
-                    <Calendar className="w-4 h-4 text-blue-300" />
-                    <span>月次勤怠明細を見る</span>
+                    <Calendar className="w-4 h-4 text-blue-300 shrink-0" />
+                    <span>{t('quickAttendanceBtn')}</span>
                   </button>
                   <button 
                     onClick={() => setActiveTab('requests')}
-                    className="bg-white/15 hover:bg-white/25 text-white font-medium px-4 py-2 rounded-lg transition-all flex items-center justify-center space-x-2 text-xs whitespace-nowrap cursor-pointer"
+                    className="bg-white/15 hover:bg-white/25 text-white font-medium px-4 py-2 rounded-lg transition-all flex items-center justify-center gap-2 text-xs text-center whitespace-normal sm:whitespace-nowrap cursor-pointer"
                   >
-                    <FileText className="w-4 h-4" />
-                    <span>打刻修正・有給申請を行う</span>
+                    <FileText className="w-4 h-4 shrink-0" />
+                    <span>{t('quickRequestBtn')}</span>
                   </button>
                   <button 
                     onClick={() => setActiveTab('payslips')}
-                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2 rounded-lg transition-all flex items-center justify-center space-x-2 text-xs whitespace-nowrap cursor-pointer shadow-md"
+                    className="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2 rounded-lg transition-all flex items-center justify-center gap-2 text-xs text-center whitespace-normal sm:whitespace-nowrap cursor-pointer shadow-md"
                   >
-                    <FileText className="w-4 h-4 text-emerald-200" />
-                    <span>給与明細・源泉徴収票・契約書類を確認</span>
+                    <FileText className="w-4 h-4 text-emerald-200 shrink-0" />
+                    <span>{t('quickPayslipBtn')}</span>
                   </button>
                   <button 
                     onClick={() => setActiveTab('rules_ai')}
-                    className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold px-4 py-2 rounded-lg transition-all flex items-center justify-center space-x-2 text-xs whitespace-nowrap cursor-pointer shadow-md"
+                    className="bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold px-4 py-2 rounded-lg transition-all flex items-center justify-center gap-2 text-xs text-center whitespace-normal sm:whitespace-nowrap cursor-pointer shadow-md"
                   >
-                    <Bot className="w-4 h-4 text-cyan-300" />
-                    <span>社内規定・有給ルールをAIに聞く</span>
+                    <Bot className="w-4 h-4 text-cyan-300 shrink-0" />
+                    <span>{t('quickRulesAiBtn')}</span>
                   </button>
                 </div>
               </div>
@@ -1789,7 +1836,7 @@ const UserDashboard = () => {
                   const rows = Array.from({ length: daysInMonth }).map((_, i) => {
                     const day = i + 1;
                     const date = new Date(viewMonth.getFullYear(), viewMonth.getMonth(), day);
-                    const dayOfWeekStr = ['日', '月', '火', '水', '木', '金', '土'][date.getDay()];
+                    const dayOfWeekStr = getAttendanceWeekdaysShort(lang)[date.getDay()];
                     const searchDateStr = `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
                     const mockDateStr = `${date.getFullYear()}-${date.getMonth() + 1}-${day}`;
                     
@@ -1812,16 +1859,16 @@ const UserDashboard = () => {
                       trClass = "bg-gray-50";
                       rawInTime = "-";
                       rawOutTime = "-";
-                      note = confirmedShift?.is_holiday ? "シフト公休" : "公休";
+                      note = confirmedShift?.is_holiday ? t('noteShiftOff') : t('noteOff');
                     } else if (record) {
                       isWorkingDay = true;
                       if (confirmedShift && !confirmedShift.is_holiday && !note) {
-                        note = `シフト(${confirmedShift.start_time?.substring(0, 5)}〜${confirmedShift.end_time?.substring(0, 5)})`;
+                        note = `Shift(${confirmedShift.start_time?.substring(0, 5)}〜${confirmedShift.end_time?.substring(0, 5)})`;
                       }
                     } else if (isTodayOrPast && !isCompanyHoliday) {
                       rawInTime = "-";
                       rawOutTime = "-";
-                      note = "打刻漏れ";
+                      note = t('noteMissingPunch');
                       trClass = "bg-red-50 text-red-600";
                     }
 
@@ -1908,7 +1955,7 @@ const UserDashboard = () => {
                     <>
                       <div className="flex flex-col md:flex-row justify-between items-center mb-4 border-b pb-4 gap-4 print:hidden">
                         <div className="flex items-center space-x-4">
-                          <h2 className="text-lg font-medium text-gray-800">月間勤怠照会</h2>
+                          <h2 className="text-lg font-medium text-gray-800">{t('monthlyAttendanceTitle')}</h2>
                           <div className="flex items-center bg-gray-100 rounded-md">
                             <button 
                               onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1))}
@@ -1917,7 +1964,7 @@ const UserDashboard = () => {
                               <ChevronLeft className="w-5 h-5 text-gray-600" />
                             </button>
                             <span className="px-4 font-bold text-gray-700 min-w-[120px] text-center">
-                              {viewMonth.getFullYear()}年{viewMonth.getMonth() + 1}月
+                              {viewMonth.getFullYear()}/{String(viewMonth.getMonth() + 1).padStart(2, '0')}
                             </span>
                             <button 
                               onClick={() => setViewMonth(new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1))}
@@ -1931,22 +1978,22 @@ const UserDashboard = () => {
                           <div className="flex space-x-2">
                             <button onClick={() => window.print()} className="text-sm bg-gray-600 hover:bg-gray-700 text-white px-4 py-1.5 rounded shadow-sm flex items-center transition cursor-pointer whitespace-nowrap shrink-0">
                               <FileText className="w-4 h-4 mr-1 shrink-0" />
-                              <span>PDF出力 (印刷)</span>
+                              <span>{t('pdfPrint')}</span>
                             </button>
                             <button onClick={handleExportCSV} className="text-sm bg-green-600 hover:bg-green-700 text-white px-4 py-1.5 rounded shadow-sm flex items-center transition cursor-pointer whitespace-nowrap shrink-0">
                               <FileText className="w-4 h-4 mr-1 shrink-0" />
-                              <span>CSV出力</span>
+                              <span>{t('csvExport')}</span>
                             </button>
                           </div>
-                          <div className="flex space-x-2 text-sm">
-                            <span className="bg-gray-100 px-3 py-1 rounded border border-gray-200">
-                            出勤: <span className="font-bold">{totalDays}</span> 日
+                          <div className="flex flex-wrap gap-2 text-sm">
+                            <span className="bg-gray-100 px-3 py-1 rounded border border-gray-200 whitespace-nowrap">
+                            {t('summaryWorkLabel')} <span className="font-bold">{totalDays}</span> {t('unitDay')}
                           </span>
-                          <span className="bg-blue-50 text-blue-800 px-3 py-1 rounded border border-blue-200">
-                            実働: <span className="font-bold">{Math.floor(totalActualMins/60)}</span> 時間 <span className="font-bold">{totalActualMins%60}</span> 分
+                          <span className="bg-blue-50 text-blue-800 px-3 py-1 rounded border border-blue-200 whitespace-nowrap">
+                            {t('summaryActualLabel')} <span className="font-bold">{Math.floor(totalActualMins/60)}</span> {t('unitHour')} <span className="font-bold">{totalActualMins%60}</span> {t('unitMin')}
                           </span>
-                          <span className="bg-red-50 text-red-800 px-3 py-1 rounded border border-red-200">
-                            残業: <span className="font-bold">{Math.floor(totalOvertimeMins/60)}</span> 時間 <span className="font-bold">{totalOvertimeMins%60}</span> 分
+                          <span className="bg-red-50 text-red-800 px-3 py-1 rounded border border-red-200 whitespace-nowrap">
+                            {t('summaryOvertimeLabel')} <span className="font-bold">{Math.floor(totalOvertimeMins/60)}</span> {t('unitHour')} <span className="font-bold">{totalOvertimeMins%60}</span> {t('unitMin')}
                             </span>
                           </div>
                         </div>
@@ -1956,14 +2003,14 @@ const UserDashboard = () => {
                       <table className="min-w-full divide-y divide-gray-200 print:text-[11px]">
                         <thead>
                           <tr>
-                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase">日付</th>
-                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase">出勤 (打刻)</th>
-                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase">退勤 (打刻)</th>
-                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-right text-xs font-medium text-gray-500 uppercase">休憩</th>
-                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-right text-xs font-medium text-gray-500 uppercase">実働時間</th>
-                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-right text-xs font-medium text-gray-500 uppercase">残業時間</th>
-                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase">備考</th>
-                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-right text-xs font-medium text-gray-500 uppercase print:hidden">アクション</th>
+                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase whitespace-nowrap">{t('colDate')}</th>
+                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase whitespace-nowrap">{t('colIn')}</th>
+                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase whitespace-nowrap">{t('colOut')}</th>
+                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-right text-xs font-medium text-gray-500 uppercase whitespace-nowrap">{t('colBreak')}</th>
+                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-right text-xs font-medium text-gray-500 uppercase whitespace-nowrap">{t('colActual')}</th>
+                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-right text-xs font-medium text-gray-500 uppercase whitespace-nowrap">{t('colOvertime')}</th>
+                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-left text-xs font-medium text-gray-500 uppercase whitespace-nowrap">{t('colNote')}</th>
+                            <th className="px-3 py-3 print:py-1.5 bg-gray-50 text-right text-xs font-medium text-gray-500 uppercase print:hidden whitespace-nowrap">{t('colAction')}</th>
                           </tr>
                         </thead>
                         <tbody className="bg-white divide-y divide-gray-200">
@@ -2017,9 +2064,9 @@ const UserDashboard = () => {
                                     setPunchBreakMins((r.breakMins !== undefined && r.breakMins !== null ? r.breakMins : 60).toString());
                                     setActiveTab('requests');
                                   }}
-                                  className="text-blue-600 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 px-2 py-1 rounded transition text-xs border border-blue-200 font-bold"
+                                  className="text-blue-600 hover:text-blue-900 bg-blue-50 hover:bg-blue-100 px-2 py-1 rounded transition text-xs border border-blue-200 font-bold whitespace-nowrap"
                                 >
-                                  申請する
+                                  {t('btnApply')}
                                 </button>
                               </td>
                             </tr>
@@ -2041,15 +2088,15 @@ const UserDashboard = () => {
                 {/* 最上部タイトル ＆ 月切替 ＆ 提出ボタン */}
                 <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 border-b border-gray-100 pb-5">
                   <div>
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className="bg-indigo-100 text-indigo-800 text-[11px] font-bold px-2.5 py-0.5 rounded-full">
-                        月間シフト管理
+                    <div className="flex items-center gap-2 mb-1 flex-wrap">
+                      <span className="bg-indigo-100 text-indigo-800 text-[11px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap">
+                        {t('shiftBadge')}
                       </span>
-                      <span className="text-xs text-gray-500 font-medium">希望提出 ➔ 上長承認 ➔ 確定カレンダー連動</span>
+                      <span className="text-xs text-gray-500 font-medium">{t('shiftFlow')}</span>
                     </div>
                     <h2 className="text-xl sm:text-2xl font-black text-gray-900 flex items-center gap-2">
-                      <Calendar className="w-6 h-6 text-indigo-600" />
-                      月間シフトカレンダー（希望提出・確定確認）
+                      <Calendar className="w-6 h-6 text-indigo-600 shrink-0" />
+                      {t('shiftPageTitle')}
                     </h2>
                   </div>
 
@@ -2064,9 +2111,9 @@ const UserDashboard = () => {
                           const prevStr = `${prev.getFullYear()}-${(prev.getMonth() + 1).toString().padStart(2, '0')}`;
                           setShiftMonth(prevStr);
                         }}
-                        className="px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-white rounded-lg transition cursor-pointer"
+                        className="px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-white rounded-lg transition cursor-pointer whitespace-nowrap"
                       >
-                        &larr; 前月
+                        {t('prevMonth')}
                       </button>
                       <input
                         type="month"
@@ -2084,9 +2131,9 @@ const UserDashboard = () => {
                           const nextStr = `${next.getFullYear()}-${(next.getMonth() + 1).toString().padStart(2, '0')}`;
                           setShiftMonth(nextStr);
                         }}
-                        className="px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-white rounded-lg transition cursor-pointer"
+                        className="px-2.5 py-1 text-xs font-bold text-gray-700 hover:bg-white rounded-lg transition cursor-pointer whitespace-nowrap"
                       >
-                        翌月 &rarr;
+                        {t('nextMonth')}
                       </button>
                     </div>
 
@@ -2094,10 +2141,10 @@ const UserDashboard = () => {
                       type="button"
                       onClick={handleSubmitShiftRequests}
                       disabled={isSubmittingShift}
-                      className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-xs font-black shadow-md transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white px-5 py-2.5 rounded-xl text-xs font-black shadow-md transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
-                      <CheckCircle className="w-4 h-4" />
-                      {isSubmittingShift ? 'シフト提出中...' : 'この希望で上長へ提出する'}
+                      <CheckCircle className="w-4 h-4 shrink-0" />
+                      {isSubmittingShift ? t('submittingShift') : t('submitShiftTop')}
                     </button>
                   </div>
                 </div>
@@ -2117,16 +2164,16 @@ const UserDashboard = () => {
                             ✓
                           </div>
                           <div>
-                            <div className="flex items-center gap-2">
-                              <span className="bg-emerald-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
-                                確定済み
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="bg-emerald-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap">
+                                {t('shiftConfirmedBadge')}
                               </span>
                               <h4 className="text-sm font-black text-slate-900">
-                                {shiftMonth}月度のシフトが確定しています
+                                {t('shiftConfirmedTitle', { ym: shiftMonth })}
                               </h4>
                             </div>
                             <p className="text-xs text-slate-600 mt-0.5">
-                              出勤: <strong className="text-indigo-700 font-bold">{confirmedWorkCount}日</strong> / 公休: <strong className="text-slate-700 font-bold">{confirmedHoliCount}日</strong> （※カレンダー内の「確定」バッジが確定シフトです）
+                              {t('shiftConfirmedDetail', { work: confirmedWorkCount, off: confirmedHoliCount })}
                             </p>
                           </div>
                         </div>
@@ -2141,16 +2188,16 @@ const UserDashboard = () => {
                           ⏳
                         </div>
                         <div>
-                          <div className="flex items-center gap-2">
-                            <span className="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
-                              申請中（承認待ち）
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="bg-amber-500 text-white text-[10px] font-black px-2 py-0.5 rounded-full whitespace-nowrap">
+                              {t('shiftPendingBadge')}
                             </span>
                             <h4 className="text-sm font-black text-amber-950">
-                              {shiftMonth}月度のシフト希望を提出中です
+                              {t('shiftPendingTitle', { ym: shiftMonth })}
                             </h4>
                           </div>
                           <p className="text-xs text-amber-800 mt-0.5">
-                            上長（承認者）の承認をお待ちください。承認されると自動的に確定シフトへ切り替わります。
+                            {t('shiftPendingDesc')}
                           </p>
                         </div>
                       </div>
@@ -2164,8 +2211,8 @@ const UserDashboard = () => {
                 <div className="my-4 p-3 bg-slate-50 border border-slate-200 rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-bold text-slate-800 flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5 text-indigo-600" />
-                      一括設定:
+                      <Clock className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      {t('bulkSettingLabel')}
                     </span>
                     <button
                       type="button"
@@ -2185,7 +2232,7 @@ const UserDashboard = () => {
                       }}
                       className="bg-white hover:bg-indigo-50 text-indigo-900 border border-indigo-200 px-3 py-1 rounded-lg font-bold transition cursor-pointer shadow-2xs"
                     >
-                      🏢 会社営業日を一括出勤希望（09:00〜18:00）
+                      {t('bulkWorkBtn')}
                     </button>
                     <button
                       type="button"
@@ -2205,44 +2252,47 @@ const UserDashboard = () => {
                       }}
                       className="bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1 rounded-lg font-bold transition cursor-pointer shadow-2xs"
                     >
-                      🏖️ 会社所定休日を一括休み希望
+                      {t('bulkOffBtn')}
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-3 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-3 text-[11px]">
                     <span className="flex items-center gap-1">
                       <span className="w-2.5 h-2.5 rounded-full bg-indigo-600 inline-block" />
-                      確定シフト
+                      {t('legendConfirmed')}
                     </span>
                     <span className="flex items-center gap-1">
                       <span className="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block" />
-                      出勤希望
+                      {t('legendWorkReq')}
                     </span>
                     <span className="flex items-center gap-1">
                       <span className="w-2.5 h-2.5 rounded-full bg-rose-400 inline-block" />
-                      休み希望
+                      {t('legendOffReq')}
                     </span>
                     <button
                       type="button"
                       onClick={() => setShiftRequestsMap({})}
                       className="text-gray-400 hover:text-rose-600 underline ml-2 cursor-pointer"
                     >
-                      入力クリア
+                      {t('clearInput')}
                     </button>
                   </div>
                 </div>
 
-                {/* 7列 本格月間カレンダーグリッド */}
-                <div className="border border-gray-200 rounded-2xl overflow-hidden shadow-xs bg-gray-100">
+                {/* 7列 本格月間カレンダーグリッド（スマホ横スクロール対応） */}
+                <div className="md:hidden text-[11px] text-slate-500 font-bold mb-1.5 flex items-center justify-end gap-1">
+                  <span>↔️</span>
+                  <span>横にスワイプして全曜日を表示できます</span>
+                </div>
+                <div className="border border-gray-200 rounded-2xl overflow-x-auto shadow-xs bg-gray-100">
+                  <div className="min-w-[660px]">
                   {/* 曜日ヘッダー（日〜土） */}
                   <div className="grid grid-cols-7 bg-slate-800 text-white text-center text-xs font-bold py-2.5 tracking-wider">
-                    <div className="text-rose-300">日 (Sun)</div>
-                    <div>月 (Mon)</div>
-                    <div>火 (Tue)</div>
-                    <div>水 (Wed)</div>
-                    <div>木 (Thu)</div>
-                    <div>金 (Fri)</div>
-                    <div className="text-cyan-300">土 (Sat)</div>
+                    {getAttendanceWeekdaysHeader(lang).map((w, idx) => (
+                      <div key={idx} className={idx === 0 ? 'text-rose-300' : idx === 6 ? 'text-cyan-300' : ''}>
+                        {w}
+                      </div>
+                    ))}
                   </div>
 
                   {/* カレンダー日付セル */}
@@ -2303,16 +2353,16 @@ const UserDashboard = () => {
                                 <span className={`text-[9px] sm:text-[10px] font-black px-1.5 py-0.5 rounded-md ${
                                   confirmed.is_holiday ? 'bg-slate-300 text-slate-700' : 'bg-indigo-600 text-white shadow-2xs'
                                 }`}>
-                                  {confirmed.is_holiday ? '公休' : '確定'}
+                                  {confirmed.is_holiday ? t('badgeOff') : t('badgeConfirmed')}
                                 </span>
                               ) : req ? (
                                 <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${
                                   req.type === 'working' ? 'bg-blue-600 text-white' : 'bg-rose-600 text-white'
                                 }`}>
-                                  {req.type === 'working' ? '出勤希望' : '休み希望'}
+                                  {req.type === 'working' ? t('badgeWorkReq') : t('badgeOffReq')}
                                 </span>
                               ) : (
-                                <span className="text-[9px] text-gray-300">未設定</span>
+                                <span className="text-[9px] text-gray-300">{t('badgeUnset')}</span>
                               )}
                             </div>
 
@@ -2321,7 +2371,7 @@ const UserDashboard = () => {
                               {confirmed ? (
                                 <div className="text-center py-1">
                                   {confirmed.is_holiday ? (
-                                    <span className="text-xs font-bold text-slate-500 block">🏖️ 公休日</span>
+                                    <span className="text-xs font-bold text-slate-500 block">{t('cellHolidayLabel')}</span>
                                   ) : (
                                     <div className="text-xs font-mono font-black text-indigo-950 bg-white/90 py-1 px-1 rounded border border-indigo-200 shadow-2xs flex flex-col items-center gap-0.5">
                                       {confirmed.role && (
@@ -2330,7 +2380,7 @@ const UserDashboard = () => {
                                         </span>
                                       )}
                                       <span>
-                                        {confirmed.start_time ? `${confirmed.start_time.substring(0, 5)} 〜 ${confirmed.end_time?.substring(0, 5) || ''}` : '時間未定'}
+                                        {confirmed.start_time ? `${confirmed.start_time.substring(0, 5)} 〜 ${confirmed.end_time?.substring(0, 5) || ''}` : t('shiftTimeTbd')}
                                       </span>
                                     </div>
                                   )}
@@ -2349,7 +2399,7 @@ const UserDashboard = () => {
                                         req?.type === 'working' ? 'bg-blue-600 text-white shadow-xs' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
                                       }`}
                                     >
-                                      出勤
+                                      {t('btnWorkShort')}
                                     </button>
                                     <button
                                       type="button"
@@ -2361,7 +2411,7 @@ const UserDashboard = () => {
                                         req?.type === 'off' ? 'bg-rose-600 text-white shadow-xs' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
                                       }`}
                                     >
-                                      休み
+                                      {t('btnOffShort')}
                                     </button>
                                   </div>
 
@@ -2404,7 +2454,7 @@ const UserDashboard = () => {
                                 })}
                                 className="text-[9px] text-gray-400 hover:text-rose-500 text-right cursor-pointer"
                               >
-                                取消
+                                {t('btnCancelShort')}
                               </button>
                             )}
                           </div>
@@ -2414,19 +2464,20 @@ const UserDashboard = () => {
                       return cells;
                     })()}
                   </div>
+                  </div>
                 </div>
 
                 {/* 最下部 一括提出 ＆ 取下げボタン */}
                 <div className="flex flex-wrap justify-between items-center gap-3 mt-6 pt-4 border-t border-gray-100">
                   <p className="text-xs text-gray-500">
-                    ※提出後も上長が承認するまでは再提出・取下げが可能です。
+                    {t('shiftBottomNote')}
                   </p>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {Object.keys(shiftRequestsMap).length > 0 && (
                       <button
                         type="button"
                         onClick={async () => {
-                          if (!confirm(`${shiftMonth}月度のシフト希望提出を取り下げて入力内容をクリアしますか？`)) return;
+                          if (!confirm(t('confirmWithdrawShift', { ym: shiftMonth }))) return;
                           try {
                             const [y, m] = shiftMonth.split('-');
                             const yNum = parseInt(y, 10);
@@ -2453,27 +2504,27 @@ const UserDashboard = () => {
                             }
                             await deleteReqQuery;
                             setShiftRequestsMap({});
-                            alert('シフト希望を取り下げました。');
+                            alert(t('alertWithdrawShiftDone'));
                             fetchMyRequests();
                             fetchMyShifts();
                           } catch (e: any) {
-                            alert('取下げエラー: ' + e.message);
+                            alert(t('alertWithdrawShiftError') + e.message);
                           }
                         }}
-                        className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-4 py-3 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+                        className="bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 px-4 py-3 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                       >
-                        <RotateCcw className="w-4 h-4 text-rose-600" />
-                        希望を取り下げてクリア
+                        <RotateCcw className="w-4 h-4 text-rose-600 shrink-0" />
+                        {t('withdrawShiftBtn')}
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={handleSubmitShiftRequests}
                       disabled={isSubmittingShift}
-                      className="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-3 rounded-xl text-sm font-black shadow-md transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-3 rounded-xl text-sm font-black shadow-md transition flex items-center gap-2 cursor-pointer disabled:opacity-50 whitespace-nowrap"
                     >
-                      <CheckCircle className="w-5 h-5" />
-                      {isSubmittingShift ? '提出中...' : 'シフト希望を提出する'}
+                      <CheckCircle className="w-5 h-5 shrink-0" />
+                      {isSubmittingShift ? t('submittingShort') : t('submitShiftBottom')}
                     </button>
                   </div>
                 </div>
@@ -2487,41 +2538,41 @@ const UserDashboard = () => {
               {/* Left Form (2 cols) */}
               <div className="lg:col-span-2 bg-white rounded-xl shadow-sm border border-gray-200 p-6">
                 <div className="flex items-center space-x-2 border-b pb-4 mb-6">
-                  <FileText className="w-5 h-5 text-blue-600" />
-                  <h2 className="text-lg font-bold text-gray-800">各種申請フォーム</h2>
+                  <FileText className="w-5 h-5 text-blue-600 shrink-0" />
+                  <h2 className="text-lg font-bold text-gray-800">{t('reqFormTitle')}</h2>
                 </div>
 
                 <form className="space-y-6" onSubmit={handleApply}>
                   <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-1">申請種類</label>
+                    <label className="block text-sm font-bold text-gray-700 mb-1">{t('reqTypeLabel')}</label>
                     <select 
                       value={leaveType}
                       onChange={(e) => setLeaveType(e.target.value)}
                       className="block w-full pl-3 pr-10 py-2.5 text-base border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm rounded-lg border bg-white"
                     >
                       {leaveTypes.map(lt => (
-                        <option key={lt.id} value={lt.name}>{lt.name}</option>
+                        <option key={lt.id} value={lt.name}>{translateLeaveType(lt.name, lang)}</option>
                       ))}
                       {leaveTypes.length === 0 && (
                         <>
-                          <option>有給休暇（全休）</option>
-                          <option>有給休暇（午前半休）</option>
-                          <option>有給休暇（午後半休）</option>
-                          <option>代休（全休）</option>
-                          <option>代休（午前半休）</option>
-                          <option>代休（午後半休）</option>
-                          <option>特別休暇（慶弔など）</option>
-                          <option>休職申請（私傷病・産休・育休）</option>
-                          <option>復職申請</option>
+                          <option value="有給休暇（全休）">{translateLeaveType('有給休暇（全休）', lang)}</option>
+                          <option value="有給休暇（午前半休）">{translateLeaveType('有給休暇（午前半休）', lang)}</option>
+                          <option value="有給休暇（午後半休）">{translateLeaveType('有給休暇（午後半休）', lang)}</option>
+                          <option value="代休（全休）">{translateLeaveType('代休（全休）', lang)}</option>
+                          <option value="代休（午前半休）">{translateLeaveType('代休（午前半休）', lang)}</option>
+                          <option value="代休（午後半休）">{translateLeaveType('代休（午後半休）', lang)}</option>
+                          <option value="特別休暇（慶弔など）">{translateLeaveType('特別休暇（慶弔など）', lang)}</option>
+                          <option value="休職申請（私傷病・産休・育休）">{translateLeaveType('休職申請（私傷病・産休・育休）', lang)}</option>
+                          <option value="復職申請">{translateLeaveType('復職申請', lang)}</option>
                         </>
                       )}
-                      <option>打刻修正</option>
+                      <option value="打刻修正">{translateLeaveType('打刻修正', lang)}</option>
                     </select>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-sm font-bold text-gray-700 mb-1">{leaveType === '打刻修正' ? '対象日' : '開始日'}</label>
+                      <label className="block text-sm font-bold text-gray-700 mb-1">{leaveType === '打刻修正' ? t('reqTargetDate') : t('reqStartDate')}</label>
                       <input 
                         type="date" 
                         required 
@@ -2532,19 +2583,19 @@ const UserDashboard = () => {
                     </div>
                     {leaveType === '打刻修正' ? (
                       <div className="flex space-x-2">
-                        <div className="w-1/3">
-                          <label className="block text-sm font-bold text-gray-700 mb-1">区分</label>
+                        <div className="w-2/5">
+                          <label className="block text-sm font-bold text-gray-700 mb-1">{t('reqPunchKind')}</label>
                           <select 
                             value={punchType}
                             onChange={(e) => setPunchType(e.target.value)}
                             className="block w-full px-2 py-2.5 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm bg-white"
                           >
-                            <option>出勤</option>
-                            <option>退勤</option>
+                            <option value="出勤">{t('punchIn')}</option>
+                            <option value="退勤">{t('punchOut')}</option>
                           </select>
                         </div>
-                        <div className="w-2/3">
-                          <label className="block text-sm font-bold text-gray-700 mb-1">正しい打刻時間</label>
+                        <div className="w-3/5">
+                          <label className="block text-sm font-bold text-gray-700 mb-1">{t('reqCorrectTime')}</label>
                           <input 
                             type="time" 
                             required 
@@ -2556,7 +2607,7 @@ const UserDashboard = () => {
                       </div>
                     ) : (
                       <div>
-                        <label className="block text-sm font-bold text-gray-700 mb-1">終了日</label>
+                        <label className="block text-sm font-bold text-gray-700 mb-1">{t('reqEndDate')}</label>
                         <input 
                           type="date" 
                           required 
@@ -2570,11 +2621,11 @@ const UserDashboard = () => {
 
                   {leaveType === '打刻修正' && (
                     <div className="bg-blue-50/60 p-3 rounded-lg border border-blue-100">
-                      <div className="flex items-center justify-between mb-1">
-                        <label className="text-sm font-bold text-gray-700">休憩時間（分）</label>
-                        <span className="text-xs text-blue-600">※当日実働から差し引く休憩時間</span>
+                      <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
+                        <label className="text-sm font-bold text-gray-700">{t('reqBreakLabel')}</label>
+                        <span className="text-xs text-blue-600">{t('reqBreakHint')}</span>
                       </div>
-                      <div className="flex items-center space-x-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <input 
                           type="number" 
                           min="0"
@@ -2582,19 +2633,19 @@ const UserDashboard = () => {
                           step="5"
                           value={punchBreakMins}
                           onChange={(e) => setPunchBreakMins(e.target.value)}
-                          className="block w-28 px-3 py-2 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm bg-white" 
+                          className="block w-24 px-3 py-2 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm bg-white" 
                           placeholder="60"
                         />
-                        <span className="text-sm text-gray-600 font-medium">分</span>
-                        <div className="flex items-center space-x-1 ml-2">
+                        <span className="text-sm text-gray-600 font-medium">{t('unitMin')}</span>
+                        <div className="flex items-center space-x-1 ml-1">
                           {['0', '45', '60', '90'].map(mins => (
                             <button
                               key={mins}
                               type="button"
                               onClick={() => setPunchBreakMins(mins)}
-                              className={`px-2 py-1 text-xs font-semibold rounded border transition ${punchBreakMins === mins ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
+                              className={`px-2 py-1 text-xs font-semibold rounded border transition whitespace-nowrap ${punchBreakMins === mins ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'}`}
                             >
-                              {mins}分
+                              {mins}{t('unitMin')}
                             </button>
                           ))}
                         </div>
@@ -2603,42 +2654,42 @@ const UserDashboard = () => {
                   )}
 
                   <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-1">事由・備考</label>
+                    <label className="block text-sm font-bold text-gray-700 mb-1">{t('reqReasonLabel')}</label>
                     <textarea 
                       rows={3} 
                       required 
                       value={leaveReason}
                       onChange={(e) => setLeaveReason(e.target.value)}
                       className="block w-full px-3 py-2 border border-gray-300 rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 sm:text-sm" 
-                      placeholder="理由を入力してください（私用、通院、体調不良など）"
+                      placeholder={t('reqReasonPlaceholder')}
                     ></textarea>
                   </div>
 
                   <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-1">添付ファイル（遅延証明書・診断書など）</label>
+                    <label className="block text-sm font-bold text-gray-700 mb-1">{t('reqAttachLabel')}</label>
                     <div className="mt-1 flex justify-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-lg hover:bg-gray-50 transition cursor-pointer">
                       <div className="space-y-1 text-center">
                         <svg className="mx-auto h-12 w-12 text-gray-400" stroke="currentColor" fill="none" viewBox="0 0 48 48" aria-hidden="true">
                           <path d="M28 8H12a4 4 0 00-4 4v20m32-12v8m0 0v8a4 4 0 01-4 4H12a4 4 0 01-4-4v-4m32-4l-3.172-3.172a4 4 0 00-5.656 0L28 28M8 32l9.172-9.172a4 4 0 015.656 0L28 28m0 0l4 4m4-24h8m-4-4v8m-12 4h.02" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
-                        <div className="flex text-sm text-gray-600 justify-center">
+                        <div className="flex flex-wrap text-sm text-gray-600 justify-center">
                           <label htmlFor="file-upload" className="relative cursor-pointer bg-white rounded-md font-medium text-blue-600 hover:text-blue-500 focus-within:outline-none focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-blue-500">
-                            <span>ファイルを選択</span>
+                            <span>{t('reqSelectFile')}</span>
                             <input id="file-upload" name="file-upload" type="file" accept="image/*,.pdf" className="sr-only" onChange={handleFileUpload} />
                           </label>
-                          <p className="pl-1">またはドラッグ＆ドロップ</p>
+                          <p className="pl-1">{t('reqOrDragDrop')}</p>
                         </div>
-                        <p className="text-xs text-gray-500">PNG, JPG, PDF 最大 10MB（画像は自動で圧縮されます）</p>
+                        <p className="text-xs text-gray-500">{t('reqFileHint')}</p>
                       </div>
                     </div>
                     {compressedFile && (
                       <div className="mt-2 text-sm text-green-700 bg-green-50 p-3 rounded-lg border border-green-200 shadow-sm">
                         <p className="font-medium text-green-800 flex items-center">
-                          <CheckCircle className="w-4 h-4 mr-1" />
-                          ファイルの添付・圧縮が完了しました
+                          <CheckCircle className="w-4 h-4 mr-1 shrink-0" />
+                          {t('reqFileDone')}
                         </p>
-                        <p className="mt-1 ml-5 text-gray-600 text-xs">ファイル名: {compressedFile.name}</p>
-                        <p className="mt-0.5 ml-5 text-xs">サイズ: {compressedFile.originalSize} ➔ <span className="font-bold text-green-800">{compressedFile.compressedSize}</span></p>
+                        <p className="mt-1 ml-5 text-gray-600 text-xs">{t('reqFileName')} {compressedFile.name}</p>
+                        <p className="mt-0.5 ml-5 text-xs">{t('reqFileSize')} {compressedFile.originalSize} ➔ <span className="font-bold text-green-800">{compressedFile.compressedSize}</span></p>
                       </div>
                     )}
                   </div>
@@ -2648,7 +2699,7 @@ const UserDashboard = () => {
                     disabled={isSubmittingLeave} 
                     className="w-full flex justify-center py-3 px-4 border border-transparent rounded-lg shadow-md text-base font-bold text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 transition cursor-pointer"
                   >
-                    {isSubmittingLeave ? '送信中...' : '申請を送信'}
+                    {isSubmittingLeave ? t('reqSubmitting') : t('reqSubmitBtn')}
                   </button>
                 </form>
               </div>
@@ -2657,36 +2708,36 @@ const UserDashboard = () => {
               <div className="space-y-6">
                 {/* Leave Balance Quick Card */}
                 <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-                  <h3 className="text-sm font-bold text-gray-800 border-b pb-2 mb-3">現在の有給・代休残数</h3>
+                  <h3 className="text-sm font-bold text-gray-800 border-b pb-2 mb-3">{t('reqSideBalanceTitle')}</h3>
                   <div className="space-y-2.5">
-                    <div className="flex justify-between items-center bg-blue-50/70 p-2.5 rounded-lg border border-blue-100">
-                      <span className="text-xs font-bold text-blue-900">有給休暇（今年度付与）</span>
-                      <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                    <div className="flex justify-between items-center gap-2 bg-blue-50/70 p-2.5 rounded-lg border border-blue-100">
+                      <span className="text-xs font-bold text-blue-900">{t('reqSideGranted')}</span>
+                      <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                         <span className="text-base font-black text-blue-700">{user?.paid_leave_balance || 0}</span>
-                        <span className="text-xs font-bold text-blue-600">日</span>
+                        <span className="text-xs font-bold text-blue-600">{t('unitDay')}</span>
                       </div>
                     </div>
-                    <div className="flex justify-between items-center bg-gray-50 p-2.5 rounded-lg border border-gray-100">
-                      <span className="text-xs font-bold text-gray-700">有給休暇（繰越分）</span>
-                      <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                    <div className="flex justify-between items-center gap-2 bg-gray-50 p-2.5 rounded-lg border border-gray-100">
+                      <span className="text-xs font-bold text-gray-700">{t('reqSideCarryover')}</span>
+                      <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                         <span className="text-base font-black text-gray-700">{user?.paid_leave_carryover || 0}</span>
-                        <span className="text-xs font-bold text-gray-500">日</span>
+                        <span className="text-xs font-bold text-gray-500">{t('unitDay')}</span>
                       </div>
                     </div>
-                    <div className="flex justify-between items-center bg-amber-50/70 p-2.5 rounded-lg border border-amber-100">
-                      <span className="text-xs font-bold text-amber-900">消化済日数</span>
-                      <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                    <div className="flex justify-between items-center gap-2 bg-amber-50/70 p-2.5 rounded-lg border border-amber-100">
+                      <span className="text-xs font-bold text-amber-900">{t('reqSideTaken')}</span>
+                      <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                         <span className="text-base font-black text-amber-700">{userTotalTakenLeaveDays}</span>
-                        <span className="text-xs font-bold text-amber-600">日</span>
+                        <span className="text-xs font-bold text-amber-600">{t('unitDay')}</span>
                       </div>
                     </div>
-                    <div className="flex justify-between items-center bg-emerald-50/60 p-2.5 rounded-lg border border-emerald-200">
-                      <span className="text-xs font-black text-emerald-950">有給現在残数</span>
-                      <div className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
+                    <div className="flex justify-between items-center gap-2 bg-emerald-50/60 p-2.5 rounded-lg border border-emerald-200">
+                      <span className="text-xs font-black text-emerald-950">{t('reqSideRemaining')}</span>
+                      <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
                         <span className="text-lg font-black text-emerald-700">
                           {Math.max(0, ((user?.paid_leave_balance || 0) + (user?.paid_leave_carryover || 0)) - userTotalTakenLeaveDays)}
                         </span>
-                        <span className="text-xs font-bold text-emerald-600">日</span>
+                        <span className="text-xs font-bold text-emerald-600">{t('unitDay')}</span>
                       </div>
                     </div>
                   </div>
@@ -2694,9 +2745,9 @@ const UserDashboard = () => {
 
                 {/* Recent My Requests Card */}
                 <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
-                  <h3 className="text-sm font-bold text-gray-800 border-b pb-2 mb-3">直近の申請履歴・状況</h3>
+                  <h3 className="text-sm font-bold text-gray-800 border-b pb-2 mb-3">{t('reqHistoryTitle')}</h3>
                   {myRecentRequests.length === 0 ? (
-                    <p className="text-xs text-gray-400 py-4 text-center">過去の申請履歴はありません</p>
+                    <p className="text-xs text-gray-400 py-4 text-center">{t('reqHistoryEmpty')}</p>
                   ) : (
                     <div className="space-y-3">
                       {myRecentRequests.map((req) => {
@@ -2706,19 +2757,18 @@ const UserDashboard = () => {
 
                         return (
                           <div key={req.id} className="p-3 rounded-lg border border-gray-100 bg-gray-50/50 hover:bg-gray-50 transition text-xs">
-                            <div className="flex justify-between items-center mb-1">
-                              <span className="font-bold text-gray-800">{req.type}</span>
-                              <div className="flex items-center gap-1.5">
-                                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${badgeClass}`}>
-                                  {req.status}
+                            <div className="flex justify-between items-center gap-2 mb-1">
+                              <span className="font-bold text-gray-800 truncate">{translateLeaveType(req.type, lang)}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap ${badgeClass}`}>
+                                  {translateRequestStatus(req.status, lang)}
                                 </span>
                                 {req.status === '申請中' && (
                                   <button
                                     onClick={() => handleCancelRequest(req.id, req.type)}
-                                    className="text-[10px] text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-md font-bold transition cursor-pointer"
-                                    title="申請を取り下げて取消す"
+                                    className="text-[10px] text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-2 py-0.5 rounded-md font-bold transition cursor-pointer whitespace-nowrap"
                                   >
-                                    ↩️ 取下げ
+                                    {t('reqWithdrawBtn')}
                                   </button>
                                 )}
                               </div>
@@ -2728,7 +2778,7 @@ const UserDashboard = () => {
                             </p>
                             {req.reason && (
                               <p className="text-gray-400 text-[11px] mt-1 line-clamp-1 truncate">
-                                理由: {req.reason.split('【シフトデータ')[0].trim()}
+                                {t('reqReasonPrefix')} {req.reason.split('【シフトデータ')[0].trim()}
                               </p>
                             )}
                           </div>
@@ -2744,62 +2794,62 @@ const UserDashboard = () => {
           {activeTab === 'approvals' && (
             <div className="bg-white rounded-lg shadow-sm border border-gray-200 overflow-hidden">
               <div className="p-4 border-b border-gray-200">
-                <h2 className="text-lg font-medium">部下からの承認待ちの申請</h2>
+                <h2 className="text-lg font-medium">{t('approvalsTitle')}</h2>
               </div>
               <div className="p-4">
                 {pendingApprovals.length === 0 ? (
-                  <p className="text-gray-500 text-sm">現在、承認待ちの申請はありません。</p>
+                  <p className="text-gray-500 text-sm">{t('approvalsEmpty')}</p>
                 ) : (
                   <ul className="divide-y divide-gray-200">
                     {pendingApprovals.map((req) => {
                       const isShiftReq = req.type === 'シフト希望';
                       const shiftSummaryMatch = isShiftReq ? req.reason?.match(/【([^】]+シフト希望提出[^】]*)】/) : null;
-                      const summaryTitle = shiftSummaryMatch ? shiftSummaryMatch[1] : req.type;
+                      const summaryTitle = shiftSummaryMatch ? shiftSummaryMatch[1] : translateLeaveType(req.type, lang);
                       
                       return (
                         <li key={req.id} className="py-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white p-4 rounded-xl border border-gray-100 shadow-2xs hover:border-gray-200 transition mb-3">
                           <div className="space-y-1 max-w-xl">
-                            <div className="flex items-center gap-2">
-                              <span className={`px-2.5 py-0.5 rounded-full text-xs font-black ${isShiftReq ? 'bg-indigo-100 text-indigo-800 border border-indigo-200' : 'bg-blue-100 text-blue-800'}`}>
-                                {isShiftReq ? '🗓️ シフト希望' : req.type}
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className={`px-2.5 py-0.5 rounded-full text-xs font-black whitespace-nowrap ${isShiftReq ? 'bg-indigo-100 text-indigo-800 border border-indigo-200' : 'bg-blue-100 text-blue-800'}`}>
+                                {isShiftReq ? `🗓️ ${translateLeaveType('シフト希望', lang)}` : translateLeaveType(req.type, lang)}
                               </span>
                               <p className="text-sm font-bold text-gray-900">
-                                {req.user?.name || '不明'} 様（{req.user?.department || '部署未設定'}）
+                                {req.user?.name || '---'} ({req.user?.department || t('approvalsDeptUnset')})
                               </p>
                             </div>
 
                             <p className="text-xs font-bold text-slate-700">
-                              {summaryTitle}（期間: {req.start_date} ～ {req.end_date}）
+                              {summaryTitle} ({t('approvalsPeriod')} {req.start_date} ～ {req.end_date})
                             </p>
 
                             {isShiftReq ? (
                               <details className="text-xs text-gray-600 bg-slate-50 p-2.5 rounded-lg border border-slate-200 mt-1 cursor-pointer">
                                 <summary className="font-bold text-indigo-700 hover:text-indigo-900 select-none">
-                                  ▼ 提出されたシフト希望の詳細を見る
+                                  {t('approvalsShiftDetail')}
                                 </summary>
                                 <div className="mt-2 text-[11px] font-mono whitespace-pre-wrap max-h-48 overflow-y-auto bg-white p-2 rounded border border-gray-200">
                                   {req.reason?.split('【シフトデータ')[0] || req.reason}
                                 </div>
                               </details>
                             ) : (
-                              <p className="text-xs text-gray-500 whitespace-pre-wrap">理由: {req.reason || '記載なし'}</p>
+                              <p className="text-xs text-gray-500 whitespace-pre-wrap">{t('reqReasonPrefix')} {req.reason || t('approvalsNoReason')}</p>
                             )}
                           </div>
 
                           <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
                             <button
                               onClick={() => handleApprovalAction(req.id, '承認')}
-                              className="flex items-center text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl shadow-sm transition cursor-pointer"
+                              className="flex items-center text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-xl shadow-sm transition cursor-pointer whitespace-nowrap"
                             >
-                              <CheckCircle className="w-4 h-4 mr-1" />
-                              {isShiftReq ? '承認してシフト確定' : '承認'}
+                              <CheckCircle className="w-4 h-4 mr-1 shrink-0" />
+                              {isShiftReq ? t('approvalsApproveShift') : t('approvalsApprove')}
                             </button>
                             <button
                               onClick={() => handleApprovalAction(req.id, '却下')}
-                              className="flex items-center text-xs font-bold bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 px-3 py-2 rounded-xl transition cursor-pointer"
+                              className="flex items-center text-xs font-bold bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 px-3 py-2 rounded-xl transition cursor-pointer whitespace-nowrap"
                             >
-                              <XCircle className="w-4 h-4 mr-1" />
-                              却下
+                              <XCircle className="w-4 h-4 mr-1 shrink-0" />
+                              {t('approvalsReject')}
                             </button>
                           </div>
                         </li>
@@ -2829,10 +2879,10 @@ const UserDashboard = () => {
         <div className="bg-white rounded-3xl w-full max-w-md shadow-2xl overflow-hidden border border-slate-200">
           <div className="p-5 bg-gradient-to-r from-rose-600 to-red-600 text-white flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center">
+              <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center shrink-0">
                 <MapPin className="w-5 h-5 text-white" />
               </div>
-              <h3 className="font-black text-base">位置情報（GPS）の取得エラー</h3>
+              <h3 className="font-black text-base">{t('gpsModalTitle')}</h3>
             </div>
             <button
               onClick={() => setGpsErrorModal(null)}
@@ -2849,18 +2899,18 @@ const UserDashboard = () => {
 
             <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
               <div className="font-black text-slate-900 text-xs flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 text-amber-500" />
-                <span>スマートフォンでの許可設定手順</span>
+                <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0" />
+                <span>{t('gpsModalGuideTitle')}</span>
               </div>
               <ul className="space-y-1.5 list-disc list-inside text-slate-600 font-medium text-[11px] leading-relaxed">
-                <li><strong>iPhone (Safari):</strong> 「設定」＞「プライバシーとセキュリティ」＞「位置情報サービス」をONにし、SafariのWebサイトで「このAppの使用中のみ許可」を選択。</li>
-                <li><strong>Android (Chrome):</strong> 画面右上の3点メニュー ＞「設定」＞「サイトの設定」＞「位置情報」を「許可」に設定。</li>
-                <li>画面を再読み込みし、上部に表示される「位置情報の利用を許可しますか？」で<strong>「許可」</strong>を選択してください。</li>
+                <li>{t('gpsModalIphone')}</li>
+                <li>{t('gpsModalAndroid')}</li>
+                <li>{t('gpsModalReload')}</li>
               </ul>
             </div>
 
             <div className="text-[11px] text-slate-500">
-              ※ 本システムは不正打刻（虚偽の遠隔打刻）防止のため、スマートフォンからの打刻時に正確な位置情報の取得を必須としております。
+              {t('gpsModalNote')}
             </div>
 
             <button
@@ -2868,7 +2918,7 @@ const UserDashboard = () => {
               onClick={() => setGpsErrorModal(null)}
               className="w-full py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-black text-xs transition shadow-md cursor-pointer"
             >
-              閉じる
+              {t('close')}
             </button>
           </div>
         </div>
