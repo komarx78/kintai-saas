@@ -33,6 +33,7 @@ const ShiftMonthlyView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [requirements, setRequirements] = useState<Requirement[]>([]);
   const [shifts, setShifts] = useState<Shift[]>([]);
+  const [highlightShortageOnly, setHighlightShortageOnly] = useState(false);
 
   const monthStart = startOfMonth(currentDate);
   const calendarStart = startOfWeek(monthStart, { weekStartsOn: 0 }); // Sunday start
@@ -89,42 +90,41 @@ const ShiftMonthlyView: React.FC = () => {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentDate]);
 
-  // 実データに基づく日別の不足・充足判定（1日詳細カレンダーと完全一致）
+  // 実データに基づく日別の不足・充足判定（不足役割内訳＋確定/下書き件数付き）
   const getDayStatus = (date: Date) => {
     if (!date || isNaN(date.getTime())) {
-      return { shortage: 0, hasRequirements: false, isFulfilled: true, assignedCount: 0 };
+      return { shortage: 0, hasRequirements: false, isFulfilled: true, assignedCount: 0, shortageRoles: [] as { role: string; count: number }[], draftCount: 0 };
     }
 
     const dateStr = format(date, 'yyyy-MM-dd');
-    const dow = date.getDay(); // 0: 日 〜 6: 土
+    const dow = date.getDay();
 
-    // 当日の必要人数枠（日付指定 or 曜日指定）
-    const dayReqs = requirements.filter(r => 
-      (r.target_date === dateStr) || 
+    const dayReqs = requirements.filter(r =>
+      (r.target_date === dateStr) ||
       (!r.target_date && r.day_of_week === dow)
     );
 
-    // 当日の配置済みシフト
-    const dayShifts = shifts.filter(s => s.target_date === dateStr);
+    const dayShifts = shifts.filter(s => s.target_date === dateStr && s.status !== 'request');
+    const draftCount = dayShifts.filter(s => s.status === 'draft').length;
 
     if (dayReqs.length === 0) {
       return {
         shortage: 0,
         hasRequirements: false,
         isFulfilled: true,
-        assignedCount: dayShifts.length
+        assignedCount: dayShifts.length,
+        shortageRoles: [] as { role: string; count: number }[],
+        draftCount
       };
     }
 
-    // 各役割（ロール）ごとに24時間の必要人数 vs 配置人数を比較
     const uniqueRoles = [...new Set(dayReqs.map(r => r.role))];
     let totalShortageSlots = 0;
+    const shortageRoles: { role: string; count: number }[] = [];
 
     uniqueRoles.forEach(roleName => {
       const roleReqs = dayReqs.filter(r => r.role === roleName);
       const roleShifts = dayShifts.filter(s => s.role === roleName);
-
-      // 各時間帯（0:00〜23:00）で最大不足数を算出
       let maxRoleShortage = 0;
 
       for (let h = 0; h < 24; h++) {
@@ -158,6 +158,9 @@ const ShiftMonthlyView: React.FC = () => {
         }
       }
 
+      if (maxRoleShortage > 0) {
+        shortageRoles.push({ role: roleName, count: maxRoleShortage });
+      }
       totalShortageSlots += maxRoleShortage;
     });
 
@@ -165,9 +168,29 @@ const ShiftMonthlyView: React.FC = () => {
       shortage: totalShortageSlots,
       hasRequirements: true,
       isFulfilled: totalShortageSlots === 0,
-      assignedCount: dayShifts.length
+      assignedCount: dayShifts.length,
+      shortageRoles,
+      draftCount
     };
   };
+
+  // 月間サマリーKPI算出
+  const monthSummary = useMemo(() => {
+    let fulfilledDays = 0;
+    let shortageDays = 0;
+    let emptyDays = 0;
+    let totalAssigned = 0;
+    calendarDays.forEach(d => {
+      if (!isSameMonth(d, monthStart)) return;
+      const st = getDayStatus(d);
+      totalAssigned += st.assignedCount;
+      if (st.assignedCount === 0) emptyDays++;
+      else if (st.hasRequirements && st.shortage > 0) shortageDays++;
+      else fulfilledDays++;
+    });
+    return { fulfilledDays, shortageDays, emptyDays, totalAssigned };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [calendarDays, requirements, shifts, currentDate]);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 to-indigo-50/30 pb-20">
@@ -210,25 +233,74 @@ const ShiftMonthlyView: React.FC = () => {
           </button>
         </div>
 
-        {/* 凡例 (Legend) */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-2 text-xs">
-          <div className="flex items-center gap-3 text-slate-600 font-bold">
+        {/* 📊 月間サマリーKPIバー */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="bg-white rounded-2xl p-3.5 border border-emerald-200 shadow-2xs flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-bold text-slate-500">充足している日</div>
+              <div className="text-2xl font-black text-emerald-600 mt-0.5">{monthSummary.fulfilledDays}<span className="text-xs font-bold ml-0.5">日</span></div>
+            </div>
+            <CheckCircle2 className="w-7 h-7 text-emerald-500/80" />
+          </div>
+          <div className="bg-white rounded-2xl p-3.5 border border-rose-200 shadow-2xs flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-bold text-slate-500">人手不足の日</div>
+              <div className="text-2xl font-black text-rose-600 mt-0.5">{monthSummary.shortageDays}<span className="text-xs font-bold ml-0.5">日</span></div>
+            </div>
+            <AlertTriangle className="w-7 h-7 text-rose-500/80" />
+          </div>
+          <div className="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-2xs flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-bold text-slate-500">未作成の日</div>
+              <div className="text-2xl font-black text-slate-600 mt-0.5">{monthSummary.emptyDays}<span className="text-xs font-bold ml-0.5">日</span></div>
+            </div>
+            <CalendarIcon className="w-7 h-7 text-slate-400" />
+          </div>
+          <div className="bg-white rounded-2xl p-3.5 border border-indigo-200 shadow-2xs flex items-center justify-between">
+            <div>
+              <div className="text-[11px] font-bold text-slate-500">月間配置シフト総数</div>
+              <div className="text-2xl font-black text-indigo-600 mt-0.5">{monthSummary.totalAssigned}<span className="text-xs font-bold ml-0.5">枠</span></div>
+            </div>
+            <Users className="w-7 h-7 text-indigo-500/80" />
+          </div>
+        </div>
+
+        {/* 凡例 ＆ 不足日ハイライト切替 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-slate-600 font-bold">
             <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block" />
-              🟢 充足（必要枠達成）
+              充足
             </span>
             <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" />
-              ⚠️ 不足（配置済みあり・残り不足）
+              不足あり（役割内訳表示）
             </span>
             <span className="flex items-center gap-1">
               <span className="w-2.5 h-2.5 rounded-full bg-slate-300 inline-block" />
-              ⚪ 未作成（シフト配置0件）
+              未作成
             </span>
           </div>
-          <span className="text-slate-400 text-[11px]">
-            ※日付をクリックすると、その日の詳細カレンダーへ直接移動できます
-          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setHighlightShortageOnly(v => !v)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer whitespace-nowrap shrink-0 ${
+                highlightShortageOnly
+                  ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
+                  : 'bg-white text-rose-700 border-rose-200 hover:bg-rose-50'
+              }`}
+            >
+              {highlightShortageOnly ? '✓ 不足日のみ強調中' : '⚠️ 不足日だけ強調表示'}
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate(`/shift/admin/calendar?date=${format(monthStart, 'yyyy-MM-dd')}`)}
+              className="px-3 py-1.5 rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white transition cursor-pointer whitespace-nowrap shrink-0"
+            >
+              📊 一覧表で開く ≫
+            </button>
+          </div>
         </div>
 
         {/* カレンダー */}
@@ -250,52 +322,67 @@ const ShiftMonthlyView: React.FC = () => {
               const isTodayDate = isToday(date);
               const status = getDayStatus(date);
               
+              const isShortageDay = isCurrentMonth && status.hasRequirements && status.shortage > 0;
               return (
                 <button
                   key={i}
                   onClick={() => navigate(`/shift/admin/calendar?date=${format(date, 'yyyy-MM-dd')}`)}
-                  className={`flex flex-col items-center justify-start min-h-[85px] md:min-h-[105px] p-1 md:p-2 rounded-xl transition-all border cursor-pointer ${
-                    !isCurrentMonth ? 'opacity-40 bg-slate-50/50 border-transparent' : 
-                    isTodayDate ? 'border-indigo-300 bg-indigo-50 shadow-inner ring-2 ring-indigo-200' : 'border-slate-100 bg-white hover:border-indigo-300 hover:shadow-md'
+                  className={`flex flex-col items-center justify-start min-h-[96px] md:min-h-[118px] p-1.5 md:p-2 rounded-xl transition-all border cursor-pointer ${
+                    !isCurrentMonth ? 'opacity-35 bg-slate-50/50 border-transparent' : 
+                    highlightShortageOnly && !isShortageDay ? 'opacity-35 bg-slate-50 border-slate-100' :
+                    isTodayDate ? 'border-indigo-400 bg-indigo-50/70 ring-2 ring-indigo-200' :
+                    isShortageDay ? 'border-rose-300 bg-rose-50/30 hover:border-rose-400 hover:shadow-md' :
+                    'border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md'
                   }`}
                 >
-                  <span className={`text-sm md:text-base font-bold mb-1 md:mb-2 ${
-                    date.getDay() === 0 ? 'text-red-500' : 
-                    date.getDay() === 6 ? 'text-blue-500' : 
-                    'text-slate-700'
-                  } ${isTodayDate ? 'bg-indigo-600 text-white w-7 h-7 flex items-center justify-center rounded-full shadow-sm' : ''}`}>
-                    {format(date, 'd')}
-                  </span>
+                  <div className="w-full flex items-center justify-between mb-1">
+                    <span className={`text-sm font-black ${
+                      date.getDay() === 0 ? 'text-rose-500' : 
+                      date.getDay() === 6 ? 'text-blue-500' : 
+                      'text-slate-700'
+                    } ${isTodayDate ? 'bg-indigo-600 text-white w-6 h-6 flex items-center justify-center rounded-full text-xs' : ''}`}>
+                      {format(date, 'd')}
+                    </span>
+                    {isCurrentMonth && status.draftCount > 0 && (
+                      <span className="text-[9px] font-bold bg-amber-100 text-amber-800 px-1 rounded">
+                        下書{status.draftCount}
+                      </span>
+                    )}
+                  </div>
                   
                   {isCurrentMonth && (
-                    <div className="w-full mt-auto">
+                    <div className="w-full mt-auto space-y-1">
                       {!status.hasRequirements ? (
                         status.assignedCount > 0 ? (
-                          <div className="bg-slate-100 text-slate-700 text-[10px] md:text-xs font-bold py-1 px-0.5 rounded-lg w-full text-center flex items-center justify-center border border-slate-200">
-                            <Users className="w-3 h-3 mr-1" />
-                            <span>{status.assignedCount}名配置</span>
+                          <div className="bg-slate-100 text-slate-700 text-[10px] md:text-xs font-bold py-1 px-1 rounded-lg w-full text-center flex items-center justify-center border border-slate-200">
+                            <Users className="w-3 h-3 mr-1 shrink-0" />
+                            <span>{status.assignedCount}名</span>
                           </div>
                         ) : (
-                          <div className="text-slate-300 text-[10px] md:text-xs font-medium py-1 px-0.5 rounded-lg w-full text-center">
+                          <div className="text-slate-300 text-[10px] font-medium py-1 w-full text-center">
                             枠設定なし
                           </div>
                         )
                       ) : status.assignedCount === 0 ? (
-                        <div className="bg-slate-100 text-slate-500 text-[10px] md:text-xs font-medium py-1 px-0.5 rounded-lg w-full text-center border border-slate-200">
-                          未作成 (要{status.shortage}名)
+                        <div className="bg-slate-100 text-slate-500 text-[10px] font-bold py-1 px-1 rounded-lg w-full text-center border border-slate-200">
+                          未作成 (要{status.shortage})
                         </div>
                       ) : status.shortage === 0 ? (
-                        <div className="bg-emerald-100 text-emerald-800 text-[10px] md:text-xs font-bold py-1 px-0.5 rounded-lg w-full text-center flex flex-col md:flex-row items-center justify-center border border-emerald-300 shadow-2xs">
-                          <CheckCircle2 className="w-3 h-3 md:mr-1 mb-0.5 md:mb-0 text-emerald-600" />
-                          <span>充足 ({status.assignedCount}名)</span>
+                        <div className="bg-emerald-50 text-emerald-700 text-[10px] md:text-xs font-black py-1 px-1 rounded-lg w-full text-center flex items-center justify-center gap-1 border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                          <span>充足 {status.assignedCount}名</span>
                         </div>
                       ) : (
-                        <div className="bg-rose-50 text-rose-700 text-[10px] md:text-xs font-bold py-1 px-0.5 rounded-lg w-full text-center flex flex-col items-center justify-center border border-rose-300 shadow-2xs">
-                          <div className="flex items-center gap-0.5 font-black text-rose-600">
-                            <AlertTriangle className="w-3 h-3" />
+                        <div className="bg-rose-50 text-rose-700 text-[10px] font-bold py-1 px-1 rounded-lg w-full text-center border border-rose-300 space-y-0.5">
+                          <div className="flex items-center justify-center gap-0.5 font-black text-rose-600">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
                             <span>不足 {status.shortage}名</span>
                           </div>
-                          <span className="text-[9px] text-slate-500 font-medium">配置: {status.assignedCount}名</span>
+                          {status.shortageRoles.length > 0 && (
+                            <div className="text-[9px] text-rose-800 font-bold truncate">
+                              {status.shortageRoles.slice(0, 2).map(sr => `${sr.role}-${sr.count}`).join(' / ')}
+                            </div>
+                          )}
                         </div>
                       )}
                     </div>

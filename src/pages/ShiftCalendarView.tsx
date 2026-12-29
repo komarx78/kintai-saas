@@ -3,7 +3,7 @@
  */
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
-import { ArrowLeft, ChevronLeft, ChevronRight, Plus, User, X, Save, Clock, Trash2, Wand2, RotateCcw, AlertTriangle, AlertCircle, Users, ChevronDown, CheckCircle2, Scale, Sparkles, ArrowRightLeft, Calendar, Briefcase, Printer, Building2, MapPin, Store, MessageSquare, Send, Smartphone, HelpCircle } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Plus, User, X, Save, Clock, Trash2, Wand2, RotateCcw, AlertTriangle, AlertCircle, Users, ChevronDown, CheckCircle2, Scale, Sparkles, ArrowRightLeft, Calendar, Briefcase, Printer, Building2, MessageSquare, Send, Smartphone, HelpCircle, LayoutGrid, AlignLeft, Search, Eye, EyeOff } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { format, addDays, startOfWeek, endOfWeek, startOfMonth, endOfMonth, eachDayOfInterval } from 'date-fns';
 import { ja } from 'date-fns/locale';
@@ -60,6 +60,15 @@ const ShiftCalendarView: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [displayPeriod, setDisplayPeriod] = useState<'1day' | '1week' | '2weeks' | '1month' | 'half_month'>('1week');
   const isPeriodInitializedRef = useRef(false);
+
+  // 🎨 視認性革命：表示モード（一覧マトリクス表 vs 時間軸タイムライン）＆絞り込みState
+  const [viewMode, setViewMode] = useState<'matrix' | 'timeline'>(() => (queryDate ? 'timeline' : 'matrix'));
+  const [timelineRange, setTimelineRange] = useState<'business' | 'daytime' | 'full'>('business');
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
+  const [staffSearchQuery, setStaffSearchQuery] = useState<string>('');
+  const [showRequestsOverlay, setShowRequestsOverlay] = useState<boolean>(true);
+  const [showFlowGuide, setShowFlowGuide] = useState<boolean>(false);
+  const [focusedTimelineDate, setFocusedTimelineDate] = useState<string | null>(queryDate || null);
 
   let startDate: Date, endDate: Date;
   if (displayPeriod === '1day') {
@@ -1528,9 +1537,120 @@ const ShiftCalendarView: React.FC = () => {
     setIsModalOpen(true);
   };
 
+  // 🎨 役割カラー検索マップ
+  const roleColorMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    roles.forEach(r => { map[r.name] = r.color; });
+    return map;
+  }, [roles]);
+
+  // 🎨 営業時間フォーカス時間軸レンジ算出（データに深夜・早朝があれば自動拡張して見切れゼロ）
+  const timelineWindow = useMemo(() => {
+    let minH = timelineRange === 'daytime' ? 9 : timelineRange === 'business' ? 7 : 0;
+    let maxH = timelineRange === 'daytime' ? 22 : timelineRange === 'business' ? 23 : 24;
+    if (timelineRange !== 'full') {
+      shifts.forEach(s => {
+        if (!s.start_time || !s.end_time) return;
+        const sh = parseInt(s.start_time.split(':')[0], 10);
+        const eh = parseInt(s.end_time.split(':')[0], 10);
+        const em = parseInt(s.end_time.split(':')[1] || '0', 10);
+        const endCeil = em > 0 ? eh + 1 : eh;
+        if (!isNaN(sh) && sh < minH) minH = Math.max(0, sh);
+        if (!isNaN(endCeil) && endCeil > maxH) maxH = Math.min(24, endCeil);
+      });
+    }
+    const hours = Array.from({ length: Math.max(1, maxH - minH) }, (_, idx) => minH + idx);
+    return { startHour: minH, endHour: maxH, totalMinutes: Math.max(60, (maxH - minH) * 60), hours };
+  }, [timelineRange, shifts]);
+
+  // 🎨 フィルタ済みスタッフ一覧（店舗・役割・氏名検索）
+  const filteredMatrixUsers = useMemo(() => {
+    const q = staffSearchQuery.trim().toLowerCase();
+    return users.filter(u => {
+      if (selectedDepartment !== 'all') {
+        const userStore = u.store_name || u.department;
+        const hasShiftInStore = shifts.some(s =>
+          s.user_id === u.id &&
+          (s.store_name || s.user?.store_name || s.user?.department) === selectedDepartment
+        );
+        if (userStore !== selectedDepartment && !(enableStoreHelp && hasShiftInStore)) return false;
+      }
+      if (selectedRoleFilter !== 'all') {
+        const defaultRole = userRoleMapState[u.id] || roles[0]?.name;
+        const hasShiftInRole = shifts.some(s => s.user_id === u.id && s.role === selectedRoleFilter);
+        if (defaultRole !== selectedRoleFilter && !hasShiftInRole) return false;
+      }
+      if (q) {
+        const nameMatch = (u.name || '').toLowerCase().includes(q);
+        const deptMatch = (u.store_name || u.department || '').toLowerCase().includes(q);
+        if (!nameMatch && !deptMatch) return false;
+      }
+      return true;
+    });
+  }, [users, selectedDepartment, selectedRoleFilter, staffSearchQuery, shifts, enableStoreHelp, userRoleMapState, roles]);
+
+  // 🎨 日別の出勤人数・不足人数サマリー（マトリクスヘッダー＆タイムライン日付ジャンプバー用）
+  const daySummaryMap = useMemo(() => {
+    const map: Record<string, { assignedStaffCount: number; shiftCount: number; shortageCount: number; requestCount: number }> = {};
+    dateRange.forEach(d => {
+      const dStr = format(d, 'yyyy-MM-dd');
+      const dow = d.getDay();
+      const dayShifts = shifts.filter(s => {
+        if (s.target_date !== dStr) return false;
+        if (selectedRoleFilter !== 'all' && s.role !== selectedRoleFilter) return false;
+        if (selectedDepartment !== 'all') {
+          const shiftStore = s.store_name || s.user?.store_name || s.user?.department;
+          const userStore = s.user?.store_name || s.user?.department;
+          if (enableStoreHelp ? shiftStore !== selectedDepartment : userStore !== selectedDepartment) return false;
+        }
+        return true;
+      });
+      const assigned = dayShifts.filter(s => s.status !== 'request');
+      const reqOnly = dayShifts.filter(s => s.status === 'request');
+      const uniqueStaff = new Set(assigned.map(s => s.user_id));
+
+      let totalShortage = 0;
+      const targetRoles = selectedRoleFilter === 'all' ? roles : roles.filter(r => r.name === selectedRoleFilter);
+      targetRoles.forEach(role => {
+        const roleReqs = requirements.filter(r => r.day_of_week === dow && r.role === role.name);
+        const roleAssigned = assigned.filter(s => s.role === role.name);
+        let maxRoleShort = 0;
+        for (let h = 0; h < 24; h++) {
+          let reqC = 0;
+          roleReqs.forEach(req => {
+            if (!req.start_time || !req.end_time) return;
+            const [sh] = req.start_time.split(':').map(Number);
+            const [eh, em] = req.end_time.split(':').map(Number);
+            const endH = em > 0 ? eh : eh - 1;
+            if (h >= sh && h <= endH) reqC += req.required_count || 0;
+          });
+          if (reqC <= 0) continue;
+          let actC = 0;
+          roleAssigned.forEach(s => {
+            if (!s.start_time || !s.end_time) return;
+            const [sh] = s.start_time.split(':').map(Number);
+            const [eh, em] = s.end_time.split(':').map(Number);
+            const endH = em > 0 ? eh : eh - 1;
+            if (h >= sh && h <= endH) actC++;
+          });
+          if (reqC - actC > maxRoleShort) maxRoleShort = reqC - actC;
+        }
+        totalShortage += maxRoleShort;
+      });
+
+      map[dStr] = {
+        assignedStaffCount: uniqueStaff.size,
+        shiftCount: assigned.length,
+        shortageCount: totalShortage,
+        requestCount: reqOnly.length
+      };
+    });
+    return map;
+  }, [dateRange, shifts, requirements, roles, selectedDepartment, selectedRoleFilter, enableStoreHelp]);
+
   return (
-    <div className="min-h-screen bg-slate-50 p-6 font-sans text-slate-800">
-      <div className="max-w-[1600px] mx-auto">
+    <div className="min-h-screen bg-slate-50 p-3 sm:p-5 font-sans text-slate-800">
+      <div className="max-w-[1680px] mx-auto">
         {lineSendSuccessMessage && (
           <div className="mb-4 p-4 bg-emerald-50 border border-emerald-300 text-emerald-900 rounded-2xl flex items-center justify-between shadow-sm animate-in fade-in">
             <div className="flex items-center gap-2.5">
@@ -1545,144 +1665,160 @@ const ShiftCalendarView: React.FC = () => {
             </button>
           </div>
         )}
-        {/* 🧭 メインヘッダー（2段構成：上段＝タイトル＆ナビゲーション、下段＝アクションツールバー） */}
-        <div className="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 mb-4 space-y-3.5">
-          {/* 1段目（上段）：タイトル ＆ 期間送りナビゲーター ＆ 期間単位セレクター ＆ アプリスイッチャー */}
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-slate-100">
-            {/* 左側：タイトル＆戻るボタン（改行・押しつぶしを完全防止） */}
-            <div className="flex items-center gap-3 shrink-0">
+        {/* 🧭 メインヘッダー（視覚階層を整理した超スッキリ2段構成） */}
+        <div className="bg-white p-3.5 rounded-2xl shadow-xs border border-slate-200 mb-3 space-y-3">
+          {/* 1段目：タイトル ＆ 表示モード切替（一覧表 / 時間軸） ＆ 期間ナビ ＆ AppSwitcher */}
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 pb-2.5 border-b border-slate-100">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button 
                 onClick={() => navigate('/shift/admin')} 
-                className="p-2 hover:bg-slate-100 rounded-xl transition text-slate-600 cursor-pointer"
+                className="p-2 hover:bg-slate-100 rounded-xl transition text-slate-600 cursor-pointer shrink-0"
                 title="ダッシュボードへ戻る"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
-              <div className="flex items-center gap-2.5">
-                <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center font-black shrink-0">
-                  <Clock className="w-5 h-5" />
+              <div className="flex items-center gap-2">
+                <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black shrink-0 shadow-2xs">
+                  <Calendar className="w-4 h-4" />
                 </div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h1 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight whitespace-nowrap">
-                    シフトカレンダー
-                  </h1>
-                  <span className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 px-2.5 py-0.5 rounded-full font-bold whitespace-nowrap">
-                    {displayPeriod === '1day' ? '1日表示' : displayPeriod === '1week' ? '1週間表示' : displayPeriod === '2weeks' ? '2週間表示' : displayPeriod === 'half_month' ? '半月表示' : '1ヶ月表示'}
-                  </span>
-                </div>
+                <h1 className="text-lg sm:text-xl font-black text-slate-800 tracking-tight whitespace-nowrap">
+                  シフト表
+                </h1>
+              </div>
+
+              {/* 📊 一覧マトリクス表 / ⏱️ 時間軸タイムライン ワンクリック切替 */}
+              <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 ml-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewMode('matrix');
+                    setFocusedTimelineDate(null);
+                  }}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    viewMode === 'matrix'
+                      ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+                  <span>一覧表（全体）</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('timeline')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    viewMode === 'timeline'
+                      ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-indigo-200'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <AlignLeft className="w-3.5 h-3.5 shrink-0" />
+                  <span>時間軸（詳細）</span>
+                </button>
               </div>
             </div>
 
-            {/* 右側：期間送りナビゲーター ＆ 期間単位セレクター ＆ AppSwitcher */}
-            <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
-              {/* 期間送り */}
-              <div className="flex items-center bg-slate-100 rounded-xl p-1 border border-slate-200 shadow-2xs">
+            {/* 右側：期間送り ＆ 期間単位 ＆ AppSwitcher */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="flex items-center bg-slate-100 rounded-xl p-1 border border-slate-200">
                 <button 
                   onClick={() => movePeriod(-1)} 
-                  className="p-1.5 hover:bg-white rounded-lg text-slate-600 transition shadow-2xs cursor-pointer" 
+                  className="p-1.5 hover:bg-white rounded-lg text-slate-600 transition cursor-pointer" 
                   title="前の期間へ"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <button 
                   onClick={() => setBaseDate(new Date())}
-                  className="px-2.5 py-1 text-xs font-bold text-slate-600 hover:text-indigo-600 hover:bg-white rounded-lg transition cursor-pointer"
+                  className="px-2.5 py-1 text-xs font-bold text-slate-600 hover:text-indigo-600 hover:bg-white rounded-lg transition cursor-pointer whitespace-nowrap shrink-0"
                   title="今日（今期）に戻る"
                 >
                   今日
                 </button>
-                <span className="font-bold text-xs sm:text-sm px-3 min-w-[180px] text-center text-slate-800 whitespace-nowrap">
+                <span className="font-black text-xs sm:text-sm px-2.5 min-w-[165px] text-center text-slate-800 whitespace-nowrap">
                   {format(startDate, 'yyyy年M月d日')} 〜 {format(endDate, 'M月d日')}
                 </span>
                 <button 
                   onClick={() => movePeriod(1)} 
-                  className="p-1.5 hover:bg-white rounded-lg text-slate-600 transition shadow-2xs cursor-pointer" 
+                  className="p-1.5 hover:bg-white rounded-lg text-slate-600 transition cursor-pointer" 
                   title="次の期間へ"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
 
-              {/* 期間単位クイックセレクター */}
-              <div className="h-[38px] px-2.5 bg-slate-100 rounded-xl flex items-center gap-1.5 border border-slate-200 shrink-0">
-                <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">表示:</span>
-                <select
-                  value={displayPeriod}
-                  onChange={(e) => setDisplayPeriod(e.target.value as any)}
-                  className="bg-white border border-slate-300 rounded-lg px-2 py-1 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
-                >
-                  <option value="half_month">半月（1〜15日/16〜末日）★推奨</option>
-                  <option value="1month">1ヶ月（月単位）</option>
-                  <option value="1week">1週間（週単位）</option>
-                  <option value="2weeks">2週間（14日間）</option>
-                  <option value="1day">1日（日別詳細）</option>
-                </select>
-              </div>
+              <select
+                value={displayPeriod}
+                onChange={(e) => {
+                  const nextVal = e.target.value as any;
+                  setDisplayPeriod(nextVal);
+                  if (nextVal === '1day') setViewMode('timeline');
+                }}
+                className="h-[36px] bg-white border border-slate-300 rounded-xl px-2.5 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                title="表示する期間を切り替えます"
+              >
+                <option value="half_month">半月（1〜15日/16〜末日）</option>
+                <option value="1week">1週間（週単位）</option>
+                <option value="2weeks">2週間（14日間）</option>
+                <option value="1month">1ヶ月（月単位）</option>
+                <option value="1day">1日（日別詳細）</option>
+              </select>
 
               <AppSwitcher currentApp="shift" role="admin" />
             </div>
           </div>
 
-          {/* 2段目（下段）：業務アクションツールバー（余裕ある横並び＆業務フロー順） */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-            {/* 左側：シフト作成＆割り当てグループ */}
-            <div className="flex flex-wrap items-center gap-2">
-              {/* 🏢 正社員シフト一括先入れ */}
-              <button 
-                onClick={handleOpenStaffPresetModal}
-                className="h-[42px] px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-bold cursor-pointer border border-blue-500 shrink-0 whitespace-nowrap text-xs"
-                title="正社員スタッフのシフトを実際の日付ごとに1人ずつ（早番・遅番・公休など）細かく先入れ調整します"
-              >
-                <Briefcase className="w-3.5 h-3.5 text-blue-200 shrink-0" />
-                <span>正社員シフト先入れ</span>
-                <span className="text-[10px] text-blue-200 font-normal">（個別調整）</span>
-              </button>
-
-              {/* 🪄 自動割り当て */}
+          {/* 2段目：アクションバー（主役ボタン2つを強調し、補助操作は目に優しい白枠ベースで整理） */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {/* 左：作成・配置アクション */}
+            <div className="flex flex-wrap items-center gap-1.5">
               <button 
                 onClick={handleGenerate}
                 disabled={isGenerating}
-                className="h-[42px] px-3 bg-amber-500 hover:bg-amber-600 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-bold disabled:opacity-50 cursor-pointer border border-amber-400 shrink-0 whitespace-nowrap text-xs"
+                className="h-[38px] px-3.5 bg-amber-500 hover:bg-amber-600 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs font-black disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap text-xs"
                 title="社員枠を崩さず、空いている枠にAIがバイトの希望を自動割り当てします"
               >
                 {isGenerating ? (
                   <div className="animate-spin w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full shrink-0" />
                 ) : (
-                  <Wand2 className="w-3.5 h-3.5 text-amber-100 shrink-0" />
+                  <Wand2 className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span>自動割り当て</span>
-                <span className="text-[10px] text-amber-100 font-normal">（AI配置）</span>
+                <span>AI自動割り当て</span>
               </button>
 
-              {/* ➕ シフト追加 */}
+              <button 
+                onClick={handleOpenStaffPresetModal}
+                className="h-[38px] px-3 bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 rounded-xl flex items-center gap-1.5 transition font-bold cursor-pointer shrink-0 whitespace-nowrap text-xs"
+                title="正社員スタッフのシフトを日付ごとに先入れ調整します"
+              >
+                <Briefcase className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span>正社員先入れ</span>
+              </button>
+
               <button 
                 onClick={() => {
                   setModalData({ target_date: format(baseDate, 'yyyy-MM-dd'), role: roles[0]?.name || 'ホール', start_time: '10:00', end_time: '15:00', user_id: users[0]?.id });
                   setIsModalOpen(true);
                 }}
-                className="h-[42px] px-3 bg-violet-600 hover:bg-violet-700 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-bold cursor-pointer border border-violet-500 shrink-0 whitespace-nowrap text-xs"
+                className="h-[38px] px-3 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl flex items-center gap-1.5 transition font-bold cursor-pointer shrink-0 whitespace-nowrap text-xs"
                 title="個別のシフトを手動で1件追加登録します"
               >
-                <Plus className="w-3.5 h-3.5 text-violet-200 shrink-0" />
-                <span>シフト追加</span>
-                <span className="text-[10px] text-violet-200 font-normal">（手動個別）</span>
+                <Plus className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span>＋ シフト追加</span>
               </button>
             </div>
 
-            {/* 右側：確定公開・配信・管理グループ */}
-            <div className="flex flex-wrap items-center gap-2">
-              {/* 💾 一括確定 */}
+            {/* 右：確定公開・配信・印刷アクション */}
+            <div className="flex flex-wrap items-center gap-1.5">
               <button 
                 onClick={handlePublishAll}
-                className="h-[42px] px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-bold cursor-pointer border border-teal-500 shrink-0 whitespace-nowrap text-xs"
+                className="h-[38px] px-3.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs font-black cursor-pointer shrink-0 whitespace-nowrap text-xs"
                 title="仕上がった下書きシフトを確定し、スタッフのスマホマイページへ本番公開します"
               >
-                <Save className="w-3.5 h-3.5 text-teal-200 shrink-0" />
-                <span>一括確定</span>
-                <span className="text-[10px] text-teal-200 font-normal">（本番公開）</span>
+                <Save className="w-3.5 h-3.5 shrink-0" />
+                <span>✓ 一括確定・公開</span>
               </button>
 
-              {/* 💬 確定シフト LINE一括配信 */}
               <button 
                 onClick={() => {
                   if (lineStaffList.length > 0) {
@@ -1690,17 +1826,16 @@ const ShiftCalendarView: React.FC = () => {
                   }
                   setIsLineSendModalOpen(true);
                 }}
-                className="h-[42px] px-3.5 bg-[#06C755] hover:bg-[#05b34c] text-white rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-black cursor-pointer border border-[#05b34c] shrink-0 whitespace-nowrap text-xs active:scale-98"
+                className="h-[38px] px-3 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-300 rounded-xl flex items-center gap-1.5 transition font-bold cursor-pointer shrink-0 whitespace-nowrap text-xs"
                 title="確定したシフトを各スタッフの公式LINE宛てに個別一括送信します"
               >
-                <MessageSquare className="w-4 h-4 text-white shrink-0" />
-                <span>💬 確定シフトLINE配信</span>
-                <span className="text-[10px] bg-white/25 px-1.5 py-0.5 rounded-full font-bold ml-0.5">
-                  🟢 {lineStaffList.filter(s => s.isLineLinked).length}名連携済
+                <MessageSquare className="w-3.5 h-3.5 text-[#06C755] shrink-0" />
+                <span>LINE配信</span>
+                <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.2 rounded-full font-black">
+                  {lineStaffList.filter(s => s.isLineLinked).length}名
                 </span>
               </button>
 
-              {/* 🚨 緊急ヘルプ LINE一括募集 */}
               <button 
                 onClick={() => {
                   setEmergencyHelpTarget({
@@ -1714,172 +1849,184 @@ const ShiftCalendarView: React.FC = () => {
                   });
                   setIsEmergencyModalOpen(true);
                 }}
-                className="h-[42px] px-3 bg-rose-600 hover:bg-rose-700 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-black cursor-pointer border border-rose-500 shrink-0 whitespace-nowrap text-xs active:scale-98"
+                className="h-[38px] px-3 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 rounded-xl flex items-center gap-1.5 transition font-bold cursor-pointer shrink-0 whitespace-nowrap text-xs"
                 title="人員不足・欠勤時にスタッフ全員の公式LINE宛てに緊急ヘルプ募集を一斉配信します"
               >
-                <AlertCircle className="w-3.5 h-3.5 text-rose-200 shrink-0" />
-                <span>🚨 緊急ヘルプ募集</span>
+                <AlertCircle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                <span>緊急募集</span>
               </button>
 
-              {/* 📋 確定版カレンダー */}
               <button 
                 onClick={() => setIsConfirmedCalendarOpen(true)}
-                className="h-[42px] px-3 bg-indigo-700 hover:bg-indigo-800 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-bold cursor-pointer border border-indigo-600 shrink-0 whitespace-nowrap text-xs"
+                className="h-[38px] px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-xl flex items-center gap-1.5 transition font-bold cursor-pointer shrink-0 whitespace-nowrap text-xs"
                 title="確定済みの完成シフトを一覧表示し、店舗貼り出し用にA4横で印刷できます"
               >
-                <Printer className="w-3.5 h-3.5 text-indigo-200 shrink-0" />
-                <span>確定版カレンダー</span>
-                <span className="text-[10px] text-indigo-200 font-normal">（印刷）</span>
+                <Printer className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                <span>印刷</span>
               </button>
 
-              {/* 🔄 確定解除 */}
               <button 
                 onClick={handleUnpublishAll}
                 disabled={isUnpublishing}
-                className="h-[42px] px-3 bg-slate-600 hover:bg-slate-700 text-white rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-bold cursor-pointer disabled:opacity-50 border border-slate-500 shrink-0 whitespace-nowrap text-xs"
-                title="確定済みのシフトを未確定の下書き（ドラフト）に戻し、再調整やAI再割り当てを可能にします"
+                className="h-[38px] px-2.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl flex items-center gap-1 transition font-bold cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap text-xs"
+                title="確定済みのシフトを未確定の下書き（ドラフト）に戻し、再調整を可能にします"
               >
                 {isUnpublishing ? (
-                  <div className="animate-spin w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full shrink-0" />
+                  <div className="animate-spin w-3.5 h-3.5 border-2 border-slate-300 border-t-slate-600 rounded-full shrink-0" />
                 ) : (
-                  <RotateCcw className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <RotateCcw className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                 )}
                 <span>確定解除</span>
-                <span className="text-[10px] text-slate-300 font-normal">（下書き化）</span>
               </button>
 
-              {/* ❓ 使い方ガイド */}
               <button
                 onClick={() => setIsHelpOpen(true)}
-                className="h-[42px] px-3 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl flex items-center gap-1.5 transition shadow-xs hover:shadow font-bold cursor-pointer shrink-0 whitespace-nowrap text-xs"
+                className="h-[38px] px-2.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-xl flex items-center gap-1 transition font-bold cursor-pointer shrink-0 whitespace-nowrap text-xs"
                 title="シフト作成の流れ・機能の違いを見る"
               >
-                <HelpCircle className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                <span>使い方ガイド</span>
+                <HelpCircle className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                <span className="hidden sm:inline">ガイド</span>
               </button>
             </div>
           </div>
-        </div>
 
-        {/* 🏪 複数店舗セレクター ＆ 店舗応援ステータスバー */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-3 mb-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center flex-wrap gap-2">
-            <div className="flex items-center text-slate-700 font-bold text-xs mr-1">
-              <Building2 className="w-4 h-4 text-indigo-600 mr-1.5" />
-              <span>対象店舗:</span>
-            </div>
+          {/* 3段目：コンパクト統合フィルタバー（店舗・役割・検索・希望表示・作成手順） */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* 店舗選択（複数店舗がある場合のみ選択チップ、なければ設定リンクのみ） */}
+              {departmentsList.length > 0 && (
+                <div className="flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
+                  <Building2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <button
+                    onClick={() => setSelectedDepartment('all')}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                      selectedDepartment === 'all' ? 'bg-slate-800 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    全店舗 ({users.length})
+                  </button>
+                  {departmentsList.map(storeName => {
+                    const cnt = users.filter(u => u.store_name === storeName || (!u.store_name && u.department === storeName)).length;
+                    const isSel = selectedDepartment === storeName;
+                    return (
+                      <button
+                        key={storeName}
+                        onClick={() => setSelectedDepartment(storeName)}
+                        className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                          isSel ? 'bg-slate-800 text-white' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                        }`}
+                      >
+                        {storeName} ({cnt})
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
-            {/* 全店舗ボタン */}
-            <button
-              onClick={() => setSelectedDepartment('all')}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                selectedDepartment === 'all'
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-              }`}
-            >
-              <Store className="w-3.5 h-3.5" />
-              <span>全社・全店舗</span>
-              <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${selectedDepartment === 'all' ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600'}`}>
-                {users.length}名
-              </span>
-            </button>
-
-            {/* 各店舗ボタン */}
-            {departmentsList.map(storeName => {
-              const storeStaffCount = users.filter(u => u.store_name === storeName || (!u.store_name && u.department === storeName)).length;
-              const isSelected = selectedDepartment === storeName;
-              return (
+              {/* 役割フィルタチップ */}
+              <div className="flex items-center flex-wrap gap-1">
                 <button
-                  key={storeName}
-                  onClick={() => setSelectedDepartment(storeName)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                    isSelected
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+                  type="button"
+                  onClick={() => setSelectedRoleFilter('all')}
+                  className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    selectedRoleFilter === 'all' ? 'bg-indigo-600 text-white shadow-2xs' : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
                   }`}
                 >
-                  <MapPin className="w-3.5 h-3.5" />
-                  <span>{storeName}</span>
-                  <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isSelected ? 'bg-white/25 text-white' : 'bg-slate-200 text-slate-600'}`}>
-                    {storeStaffCount}名
-                  </span>
+                  全役割
                 </button>
-              );
-            })}
+                {roles.map(r => (
+                  <button
+                    key={r.name}
+                    type="button"
+                    onClick={() => setSelectedRoleFilter(r.name)}
+                    className={`px-2.5 py-1 rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                      selectedRoleFilter === r.name
+                        ? 'bg-indigo-600 text-white shadow-2xs'
+                        : 'bg-white border border-slate-200 hover:bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: selectedRoleFilter === r.name ? '#fff' : r.color }} />
+                    <span>{r.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
 
-            {departmentsList.length === 0 && (
-              <span className="text-xs text-slate-400 italic">
-                （※ 会社設定の店舗マスタが自動反映されます）
-              </span>
-            )}
-          </div>
+            {/* 右側：スタッフ検索 ＆ 希望表示ON/OFF ＆ 作成手順トグル */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={staffSearchQuery}
+                  onChange={(e) => setStaffSearchQuery(e.target.value)}
+                  placeholder="スタッフ名で絞り込み..."
+                  className="pl-8 pr-7 py-1 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:bg-white w-40 sm:w-44"
+                />
+                {staffSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setStaffSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
 
-          {/* 右側：検証用ダミーデータ投入 ＆ 店舗応援ステータス */}
-          <div className="flex items-center gap-2 self-start md:self-center shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShowRequestsOverlay(v => !v)}
+                className={`px-2.5 py-1 rounded-lg font-bold border transition flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 ${
+                  showRequestsOverlay
+                    ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                    : 'bg-white text-slate-500 border-slate-200 hover:bg-slate-50'
+                }`}
+                title="従業員から提出された未採用の希望シフトの表示/非表示を切り替えます"
+              >
+                {showRequestsOverlay ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                <span>希望表示</span>
+              </button>
 
+              <button
+                type="button"
+                onClick={() => setShowFlowGuide(v => !v)}
+                className="px-2.5 py-1 rounded-lg font-bold text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 border border-transparent hover:border-indigo-100 transition cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {showFlowGuide ? '作成手順を隠す ▲' : '作成手順 ▼'}
+              </button>
 
-            <span className={`text-xs px-2.5 py-1 rounded-lg font-bold border flex items-center gap-1.5 ${
-              enableStoreHelp
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                : 'bg-slate-50 text-slate-600 border-slate-200'
-            }`}>
-              {enableStoreHelp ? (
-                <>
-                  <ArrowRightLeft className="w-3.5 h-3.5 text-emerald-600" />
-                  <span>店舗間応援：有効</span>
-                </>
-              ) : (
-                <>
-                  <span>🔒 店舗固定</span>
-                </>
+              {enableStoreHelp && (
+                <span className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold flex items-center gap-1 whitespace-nowrap shrink-0">
+                  <ArrowRightLeft className="w-3 h-3" />
+                  <span>応援ON</span>
+                </span>
               )}
-            </span>
-            <button
-              onClick={() => navigate('/shift/admin/settings')}
-              className="text-[11px] text-indigo-600 hover:text-indigo-800 hover:underline font-bold"
-              title="シフト設定画面で応援機能のON/OFFを切り替えます"
-            >
-              設定 ≫
-            </button>
+            </div>
           </div>
-        </div>
 
-        {/* 💡 シフト作成のカンタン4ステップ案内バナー */}
-        <div className="bg-gradient-to-r from-indigo-50 via-purple-50 to-blue-50 border border-indigo-100/80 rounded-2xl p-3.5 mb-4 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs shadow-xs">
-          <div className="flex items-center flex-wrap gap-2 text-slate-700 font-medium">
-            <span className="font-black text-white bg-indigo-600 px-2 py-0.5 rounded-md text-[10px]">黄金フロー</span>
-            <span className="flex items-center gap-1 font-bold text-indigo-900 bg-indigo-100/70 px-2 py-0.5 rounded-lg border border-indigo-200">
-              <span className="w-4 h-4 rounded-full bg-indigo-600 text-white inline-flex items-center justify-center text-[10px]">1</span>
-              🏢 正社員一括配置（骨組み）
-            </span>
-            <span className="text-slate-400">➔</span>
-            <span className="flex items-center gap-1 font-bold text-amber-700 bg-amber-100/60 px-2 py-0.5 rounded-lg border border-amber-200/50">
-              <span className="w-4 h-4 rounded-full bg-amber-500 text-white inline-flex items-center justify-center text-[10px]">2</span>
-              ⚡ 自動割り当て（バイト穴埋め）
-            </span>
-            <span className="text-slate-400">➔</span>
-            <span className="flex items-center gap-1 font-bold text-slate-700 bg-white px-2 py-0.5 rounded-lg border border-slate-200">
-              <span className="w-4 h-4 rounded-full bg-slate-400 text-white inline-flex items-center justify-center text-[10px]">3</span>
-              ⚠️ バナーで不足・過密確認
-            </span>
-            <span className="text-slate-400">➔</span>
-            <span className="flex items-center gap-1 font-bold text-emerald-700 bg-emerald-100/60 px-2 py-0.5 rounded-lg border border-emerald-200/50">
-              <span className="w-4 h-4 rounded-full bg-emerald-600 text-white inline-flex items-center justify-center text-[10px]">4</span>
-              🚀 一括確定（本番公開）
-            </span>
-            <span className="text-slate-400">➔</span>
-            <span className="flex items-center gap-1 font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-lg border border-slate-300">
-              <RotateCcw className="w-3 h-3 text-slate-500" />
-              確定解除（いつでも下書きに戻して再調整可）
-            </span>
-          </div>
-          <button 
-            onClick={() => setIsHelpOpen(true)}
-            className="text-indigo-600 hover:text-indigo-800 font-bold hover:underline shrink-0 text-right cursor-pointer"
-          >
-            詳しく見る ≫
-          </button>
+          {/* 折りたたみ式：シフト作成の4ステップ手順ガイド */}
+          {showFlowGuide && (
+            <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center flex-wrap gap-1.5 text-slate-700 font-bold">
+                <span className="bg-indigo-600 text-white px-2 py-0.5 rounded text-[10px]">手順</span>
+                <span className="bg-white px-2 py-0.5 rounded border border-indigo-200">1. 正社員先入れ</span>
+                <span className="text-slate-400">➔</span>
+                <span className="bg-white px-2 py-0.5 rounded border border-amber-200 text-amber-800">2. AI自動割り当て</span>
+                <span className="text-slate-400">➔</span>
+                <span className="bg-white px-2 py-0.5 rounded border border-rose-200 text-rose-700">3. 不足枠をクリック調整</span>
+                <span className="text-slate-400">➔</span>
+                <span className="bg-white px-2 py-0.5 rounded border border-emerald-200 text-emerald-700">4. 一括確定・公開 ＆ LINE配信</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/shift/admin/settings')}
+                className="text-indigo-600 hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                シフト設定 ≫
+              </button>
+            </div>
+          )}
         </div>
 
         {/* 🚨 未配置スタッフ（出勤ゼロ）警告アラートバナー */}
@@ -2317,270 +2464,620 @@ const ShiftCalendarView: React.FC = () => {
           )}
         </div>
 
-        {/* 凡例 (Legend) */}
-        <div className="flex items-center space-x-6 mb-4 px-4">
-          <div className="flex items-center space-x-2">
-            <div className="w-6 h-4 rounded shadow-sm" style={{backgroundColor: '#94a3b8', backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 4px, rgba(255,255,255,0.5) 4px, rgba(255,255,255,0.5) 8px)', border: '1px dashed #fff'}}></div>
-            <span className="text-sm font-bold text-slate-600">従業員からの希望 (未処理)</span>
+        {/* 🎨 コンパクト凡例 ＆ ビュー固有コントロール */}
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5 px-1 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-slate-600 font-bold">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3.5 h-3.5 rounded bg-indigo-600 inline-block shadow-2xs" />
+              確定済み
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3.5 h-3.5 rounded bg-indigo-100 border-2 border-dashed border-indigo-400 inline-block" />
+              確定予定（下書き）
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3.5 h-3.5 rounded border border-dashed border-slate-400 inline-block" style={{ backgroundColor: '#f1f5f9', backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 3px, rgba(100,116,139,0.2) 3px, rgba(100,116,139,0.2) 6px)' }} />
+              希望（未採用）
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-rose-600">
+              <span className="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block" />
+              人手不足あり
+            </span>
           </div>
-          <div className="flex items-center space-x-2">
-            <div className="w-6 h-4 rounded shadow-sm opacity-80" style={{backgroundColor: '#94a3b8', border: '2px dotted #fff'}}></div>
-            <span className="text-sm font-bold text-slate-600">確定予定シフト (AI割り当て結果・下書き)</span>
-          </div>
-          <div className="flex items-center space-x-2">
-            <div className="w-6 h-4 rounded shadow-sm" style={{backgroundColor: '#94a3b8', border: '1px solid rgba(0,0,0,0.15)'}}></div>
-            <span className="text-sm font-bold text-slate-600">確定済みシフト</span>
-          </div>
+
+          {viewMode === 'matrix' ? (
+            <span className="text-[11px] text-slate-500 font-medium">
+              💡 空セルをクリックで追加／日付をクリックで時間軸（詳細）へズーム
+            </span>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-500">時間軸:</span>
+              {([
+                { key: 'business', label: '7:00〜23:00' },
+                { key: 'daytime', label: '9:00〜22:00' },
+                { key: 'full', label: '24時間' }
+              ] as const).map(opt => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() => setTimelineRange(opt.key)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    timelineRange === opt.key
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
-        <div className="bg-slate-50 rounded-2xl overflow-y-auto relative max-h-[75vh] p-2 sm:p-4">
-          {loading ? (
-            <div className="h-64 flex justify-center items-center"><div className="animate-spin w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full"></div></div>
-          ) : (
-            <div className="flex flex-col space-y-8">
-              {dateRange.map(d => {
-                const dStr = format(d, 'yyyy-MM-dd');
-                const dayShifts = shifts.filter(s => s.target_date === dStr);
-                const isToday = dStr === format(new Date(), 'yyyy-MM-dd');
+        {/* ============================================================
+            📊 ビュー①：一覧マトリクス表（スタッフ × 日付・1画面俯瞰）
+           ============================================================ */}
+        {viewMode === 'matrix' ? (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            {loading ? (
+              <div className="h-64 flex justify-center items-center">
+                <div className="animate-spin w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full" />
+              </div>
+            ) : filteredMatrixUsers.length === 0 ? (
+              <div className="p-12 text-center text-slate-500">
+                <Users className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+                <p className="font-bold text-sm">条件に一致するスタッフがいません</p>
+                <p className="text-xs text-slate-400 mt-1">店舗・役割フィルタや検索条件をクリアしてご確認ください</p>
+              </div>
+            ) : (
+              <div className="overflow-auto max-h-[74vh]">
+                <table className="w-full border-collapse text-xs">
+                  <thead className="sticky top-0 z-30 bg-slate-50 shadow-[0_1px_0_0_#e2e8f0]">
+                    <tr>
+                      <th className="sticky left-0 z-40 bg-slate-100 border-r border-b border-slate-200 px-3 py-2.5 text-left min-w-[175px] w-[175px] font-black text-slate-700">
+                        スタッフ ({filteredMatrixUsers.length}名)
+                      </th>
+                      {dateRange.map(d => {
+                        const dStr = format(d, 'yyyy-MM-dd');
+                        const dow = d.getDay();
+                        const isToday = dStr === format(new Date(), 'yyyy-MM-dd');
+                        const summary = daySummaryMap[dStr] || { assignedStaffCount: 0, shiftCount: 0, shortageCount: 0, requestCount: 0 };
+                        return (
+                          <th
+                            key={dStr}
+                            onClick={() => {
+                              setFocusedTimelineDate(dStr);
+                              setViewMode('timeline');
+                            }}
+                            title={`${format(d, 'M月d日(E)', { locale: ja })} の時間軸詳細を開く（出勤 ${summary.assignedStaffCount}名 / 不足 ${summary.shortageCount}名）`}
+                            className={`border-r border-b border-slate-200 px-1.5 py-2 text-center cursor-pointer transition min-w-[92px] hover:bg-indigo-50/80 ${
+                              isToday ? 'bg-indigo-50 ring-1 ring-inset ring-indigo-300' :
+                              dow === 0 ? 'bg-rose-50/40' :
+                              dow === 6 ? 'bg-blue-50/40' : 'bg-slate-50'
+                            }`}
+                          >
+                            <div className={`text-xs font-black flex items-center justify-center gap-1 ${
+                              isToday ? 'text-indigo-700' :
+                              dow === 0 ? 'text-rose-600' :
+                              dow === 6 ? 'text-blue-600' : 'text-slate-700'
+                            }`}>
+                              <span>{format(d, 'M/d')}</span>
+                              <span className="text-[10px] font-bold">({format(d, 'E', { locale: ja })})</span>
+                            </div>
+                            <div className="mt-1 flex items-center justify-center gap-1">
+                              <span className="text-[10px] font-bold text-slate-500">
+                                {summary.assignedStaffCount}名
+                              </span>
+                              {summary.shortageCount > 0 ? (
+                                <span className="text-[9px] font-black bg-rose-500 text-white px-1.5 py-0.2 rounded-full">
+                                  -{summary.shortageCount}
+                                </span>
+                              ) : summary.assignedStaffCount > 0 ? (
+                                <span className="text-[9px] font-bold bg-emerald-100 text-emerald-700 px-1 py-0.2 rounded-full">
+                                  ✓
+                                </span>
+                              ) : null}
+                            </div>
+                          </th>
+                        );
+                      })}
+                      <th className="sticky right-0 z-40 bg-slate-100 border-l border-b border-slate-200 px-2.5 py-2 text-center min-w-[96px] w-[96px] font-black text-slate-700">
+                        期間合計
+                      </th>
+                    </tr>
+                  </thead>
 
-                return (
-                  <div key={dStr} className={`bg-white border ${isToday ? 'border-indigo-300 shadow-md' : 'border-slate-200 shadow-sm'} rounded-xl overflow-hidden`}>
-                    <div className={`p-3 font-bold flex items-center border-b border-slate-200 ${isToday ? 'bg-indigo-50 text-indigo-800' : 'bg-slate-100 text-slate-800'}`}>
-                      <span className="text-lg">
-                        【{format(d, 'M月d日')} ({format(d, 'E', { locale: ja })})】
-                      </span>
-                      {isToday && <span className="ml-3 text-xs bg-indigo-600 text-white px-2 py-1 rounded-full">本日</span>}
-                    </div>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredMatrixUsers.map(u => {
+                      const defaultRoleName = userRoleMapState[u.id] || roles[0]?.name || 'ホール';
+                      const defaultRoleColor = roleColorMap[defaultRoleName] || '#6366f1';
+                      const stStat = staffStats.find(st => st.userId === u.id);
+                      const isOverwork = (stStat?.assignedDays || 0) >= 6;
+                      const isUnassigned = stStat?.status === 'unassigned';
 
-                    <div className="overflow-x-auto">
-                      <div className="min-w-[800px]">
-                        <div className="flex border-b border-slate-200 bg-slate-50">
-                          <div className="w-56 shrink-0 p-2 font-bold text-slate-500 border-r border-slate-200 text-sm flex items-center justify-center bg-slate-100 sticky left-0 z-20">
-                            スタッフ / 役割
-                          </div>
-                          <div className="flex-1 flex">
-                            {Array.from({length: 24}, (_, i) => i).map(h => (
-                              <div key={h} className="flex-1 border-r border-slate-200 text-center py-1 bg-slate-50">
-                                <span className="text-[10px] font-bold text-slate-400">{h.toString().padStart(2, '0')}:00</span>
+                      return (
+                        <tr key={u.id} className="group hover:bg-slate-50/80 transition-colors">
+                          {/* 左固定：スタッフ名 */}
+                          <td className="sticky left-0 z-20 bg-white group-hover:bg-slate-50 border-r border-slate-200 px-3 py-2 shadow-[2px_0_6px_-4px_rgba(0,0,0,0.12)]">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-1.5 h-8 rounded-full shrink-0"
+                                  style={{ backgroundColor: defaultRoleColor }}
+                                />
+                                <div className="min-w-0">
+                                  <div className="font-black text-slate-800 text-xs truncate" title={u.name}>
+                                    {u.name}
+                                  </div>
+                                  <div className="flex items-center gap-1 mt-0.5 text-[10px] text-slate-400 truncate">
+                                    <span className="font-bold text-slate-500">{defaultRoleName}</span>
+                                    {(u.store_name || u.department) && (
+                                      <span className="truncate">・{u.store_name || u.department}</span>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
-                            ))}
-                          </div>
-                        </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedPreviewStaffId(u.id);
+                                  setIsLineSendModalOpen(true);
+                                }}
+                                className="p-1 rounded-lg text-[#06C755] hover:bg-emerald-50 opacity-70 group-hover:opacity-100 transition cursor-pointer shrink-0"
+                                title={`【${u.name}】の確定シフトをLINE確認・送信`}
+                              >
+                                <MessageSquare className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
 
-                        <div className="divide-y divide-slate-100">
-                          {roles.map(role => {
-                            const roleShifts = dayShifts.filter(s => {
-                              if (s.role !== role.name) return false;
+                          {/* 日別セル */}
+                          {dateRange.map(d => {
+                            const dStr = format(d, 'yyyy-MM-dd');
+                            const dow = d.getDay();
+                            const isToday = dStr === format(new Date(), 'yyyy-MM-dd');
+                            const cellShifts = shifts.filter(s => {
+                              if (s.user_id !== u.id || s.target_date !== dStr) return false;
+                              if (!showRequestsOverlay && s.status === 'request') return false;
+                              if (selectedRoleFilter !== 'all' && s.role !== selectedRoleFilter) return false;
                               if (selectedDepartment !== 'all') {
                                 const shiftStore = s.store_name || s.user?.store_name || s.user?.department;
-                                if (enableStoreHelp) {
-                                  // 応援ON：勤務店舗が選択店舗と一致するもの（他店応援スタッフ含む）
-                                  return shiftStore === selectedDepartment;
-                                } else {
-                                  // 応援OFF：所属店舗が選択店舗と一致するもののみ
-                                  const userStore = s.user?.store_name || s.user?.department;
-                                  return userStore === selectedDepartment;
-                                }
+                                const userStore = u.store_name || u.department;
+                                if (enableStoreHelp ? shiftStore !== selectedDepartment : userStore !== selectedDepartment) return false;
                               }
                               return true;
                             });
 
-                            // 選択中店舗の所属スタッフで、この役割を担当できるスタッフも行として抽出（空枠への配置をスムーズにするため）
-                            const deptStaffsWithRole = selectedDepartment !== 'all' 
-                              ? users.filter(u => {
-                                  const userStore = u.store_name || u.department;
-                                  return userStore === selectedDepartment && (userRoleMapState[u.id] || roles[0]?.name) === role.name;
-                                }).map(u => u.id)
-                              : [];
-                            const staffIds = [...new Set([...roleShifts.map(s => s.user_id), ...deptStaffsWithRole])];
-
                             return (
-                              <React.Fragment key={role.name}>
-                                <div className="bg-slate-50/50 px-3 py-1.5 font-bold text-xs text-slate-600 flex items-center border-b border-slate-100 sticky left-0 z-10 w-56">
-                                  <div className="w-2 h-2 rounded-full mr-2 shadow-sm" style={{backgroundColor: role.color}}></div>
-                                  {role.name}
-                                  {selectedDepartment !== 'all' && (
-                                    <span className="ml-2 text-[10px] text-slate-400 font-normal">
-                                      （{selectedDepartment}）
+                              <td
+                                key={dStr}
+                                onClick={() => {
+                                  if (cellShifts.length === 0) {
+                                    openCellModal(u.id, selectedRoleFilter !== 'all' ? selectedRoleFilter : defaultRoleName, dStr);
+                                  }
+                                }}
+                                className={`border-r border-slate-100 p-1 align-middle text-center transition cursor-pointer ${
+                                  isToday ? 'bg-indigo-50/30' :
+                                  dow === 0 ? 'bg-rose-50/15' :
+                                  dow === 6 ? 'bg-blue-50/15' : ''
+                                } hover:bg-indigo-50/50`}
+                              >
+                                {cellShifts.length === 0 ? (
+                                  <div className="h-10 flex items-center justify-center text-slate-300 group/empty hover:text-indigo-500 rounded-lg transition">
+                                    <span className="group-hover/empty:hidden text-xs">−</span>
+                                    <span className="hidden group-hover/empty:inline text-[10px] font-black bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
+                                      ＋追加
                                     </span>
-                                  )}
-                                </div>
-
-                                {/* 🌟 役割ごとの必要枠＆過不足インテリジェントゲージ（スタッフ一覧の最上部に常時表示） */}
-                                {(() => {
-                                  const dow = d.getDay();
-                                  const dayReqs = requirements.filter(r => r.day_of_week === dow && r.role === role.name);
-                                  // 画面に見えている対象店舗・役割のスタッフシフト（確定＋確定予定）のみを実働シフトとして集計
-                                  const dayAssignedShifts = roleShifts.filter(s => s.status !== 'request');
-
-                                  // 本日の総不足人数・不足時間帯数を計算
-                                  let totalShortageCount = 0;
-                                  let totalReqCount = 0;
-                                  let totalActCount = 0;
-
-                                  const hourData = Array.from({length: 24}, (_, h) => {
-                                    let reqCount = 0;
-                                    dayReqs.forEach(req => {
-                                      const [sh] = req.start_time.split(':').map(Number);
-                                      const [eh, em] = req.end_time.split(':').map(Number);
-                                      const endHour = em > 0 ? eh : eh - 1;
-                                      if (h >= sh && h <= endHour) reqCount += req.required_count || 0;
-                                    });
-
-                                    let actCount = 0;
-                                    dayAssignedShifts.forEach(shift => {
-                                      const [sh] = shift.start_time.split(':').map(Number);
-                                      const [eh, em] = shift.end_time.split(':').map(Number);
-                                      const endHour = em > 0 ? eh : eh - 1;
-                                      if (h >= sh && h <= endHour) actCount++;
-                                    });
-
-                                    const diff = reqCount - actCount;
-                                    if (diff > 0) totalShortageCount += diff;
-                                    totalReqCount += reqCount;
-                                    totalActCount += actCount;
-
-                                    return { h, reqCount, actCount, diff };
-                                  });
-
-                                  return (
-                                    <div className="flex bg-slate-50/70 border-b-2 border-slate-200 group hover:bg-slate-100/50 transition-colors">
-                                      {/* 左側固定ヘッダー */}
-                                      <div className="w-56 shrink-0 p-2 font-bold text-slate-700 border-r border-slate-200 flex flex-col justify-between sticky left-0 z-10 bg-slate-100/95 shadow-[1px_0_5px_-2px_rgba(0,0,0,0.08)]">
-                                        <div className="flex items-center justify-between">
-                                          <div className="flex items-center gap-1.5 min-w-0">
-                                            <span className="w-2.5 h-2.5 rounded-full shrink-0 shadow-xs" style={{backgroundColor: role.color}}></span>
-                                            <span className="text-xs font-black text-slate-800 truncate">
-                                              {role.name} 必要枠・過不足
-                                            </span>
-                                          </div>
-                                          {totalShortageCount > 0 ? (
-                                            <span className="text-[10px] bg-rose-600 text-white font-black px-1.5 py-0.5 rounded shadow-2xs animate-pulse shrink-0">
-                                              ⚠️ 計{totalShortageCount}人不足
-                                            </span>
-                                          ) : dayReqs.length === 0 ? (
-                                            <button 
-                                              onClick={() => navigate('/shift/admin/patterns')} 
-                                              className="text-[9px] bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold px-1.5 py-0.5 rounded border border-amber-300 transition-colors shrink-0 cursor-pointer"
-                                              title="必要人数枠の設定画面を開く"
-                                            >
-                                              ⚙️ 枠未設定
-                                            </button>
-                                          ) : (
-                                            <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded border border-emerald-300 shrink-0">
-                                              ✓ 充足
-                                            </span>
-                                          )}
-                                        </div>
-                                        <div className="flex items-center justify-between text-[9px] text-slate-500 font-medium mt-1 pt-1 border-t border-slate-200">
-                                          <span className="text-slate-600 font-bold">上:必要数 / 下:配置数</span>
-                                          <span className="font-bold text-rose-600">赤=不足(タップ追加)</span>
-                                        </div>
-                                      </div>
-
-                                      {/* 右側24時間ゲージ */}
-                                      <div className="flex-1 flex relative min-h-[46px]">
-                                        {hourData.map(({ h, reqCount, actCount, diff }) => {
-                                          const isShortage = diff > 0;
-                                          const isFull = reqCount > 0 && diff === 0;
-                                          const isSurplus = reqCount > 0 && diff < 0;
-
-                                          return (
-                                            <div 
-                                              key={h}
-                                              onClick={() => {
-                                                if (isShortage) {
-                                                  const shStr = h.toString().padStart(2, '0') + ':00';
-                                                  const ehStr = (h + 1).toString().padStart(2, '0') + ':00';
-                                                  setModalData({
-                                                    target_date: dStr,
-                                                    role: role.name,
-                                                    start_time: shStr,
-                                                    end_time: ehStr,
-                                                    user_id: users[0]?.id
-                                                  });
-                                                  setIsModalOpen(true);
+                                  </div>
+                                ) : (
+                                  <div className="space-y-1">
+                                    {cellShifts.map(shift => {
+                                      const rColor = roleColorMap[shift.role] || defaultRoleColor;
+                                      const isRequest = shift.status === 'request';
+                                      const isEffectiveDraft = shift.status === 'draft' || (isPeriodDraftMode && shift.status === 'confirmed');
+                                      const isHelper = enableStoreHelp && shift.store_name && u.department && shift.store_name !== u.department;
+                                      return (
+                                        <button
+                                          key={shift.id}
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            openEditModal(shift);
+                                          }}
+                                          className={`w-full text-left rounded-lg px-1.5 py-1 transition hover:brightness-95 cursor-pointer block ${
+                                            isRequest
+                                              ? 'border border-dashed border-slate-400 text-slate-700'
+                                              : isEffectiveDraft
+                                                ? 'border-2 border-dashed text-slate-800'
+                                                : 'text-white shadow-2xs'
+                                          }`}
+                                          style={
+                                            isRequest
+                                              ? {
+                                                  backgroundColor: '#f8fafc',
+                                                  backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 5px, rgba(148,163,184,0.16) 5px, rgba(148,163,184,0.16) 10px)'
                                                 }
-                                              }}
-                                              className={`flex-1 border-r border-slate-200 flex flex-col justify-between py-1 px-0.5 text-center transition-all relative ${
-                                                isShortage 
-                                                  ? 'bg-rose-500 hover:bg-rose-600 text-white cursor-pointer shadow-xs hover:scale-y-105 z-10' 
-                                                  : isFull 
-                                                    ? 'bg-emerald-50/80 text-emerald-800' 
-                                                    : isSurplus
-                                                      ? 'bg-blue-50/80 text-blue-800'
-                                                      : actCount > 0
-                                                        ? 'bg-slate-100/60 text-slate-700'
-                                                        : 'hover:bg-slate-100/50'
-                                              }`}
-                                              title={`${h}:00〜${h+1}:00 の人員状況\n・必要人数: ${reqCount}名\n・現在配置: ${actCount}名\n${isShortage ? `🚨 【${diff}名 不足中】クリックしてこの時間帯にシフトを追加できます` : isFull ? '✅ 必要人数を満たしています（充足）' : isSurplus ? `🔵 【${Math.abs(diff)}名 余剰】` : '※必要枠は設定されていません'}`}
-                                            >
-                                              {/* 上段：必要人数 */}
-                                              <div className={`text-[9px] font-bold leading-none ${isShortage ? 'text-rose-100' : reqCount > 0 ? 'text-slate-600' : 'text-slate-300'}`}>
-                                                {reqCount > 0 ? `${reqCount}人` : '-'}
-                                              </div>
+                                              : isEffectiveDraft
+                                                ? {
+                                                    backgroundColor: `${rColor}1A`,
+                                                    borderColor: rColor
+                                                  }
+                                                : {
+                                                    backgroundColor: rColor
+                                                  }
+                                          }
+                                          title={`${u.name} / ${shift.role}\n${shift.start_time.substring(0,5)} 〜 ${shift.end_time.substring(0,5)}\n状態: ${isRequest ? '希望（未採用）' : isEffectiveDraft ? '確定予定（下書き）' : '確定済み'}`}
+                                        >
+                                          <div className="font-black text-[11px] leading-tight whitespace-nowrap text-center">
+                                            {shift.start_time.substring(0,5)}–{shift.end_time.substring(0,5)}
+                                          </div>
+                                          <div className={`text-[9px] leading-tight mt-0.5 flex items-center justify-center gap-0.5 truncate ${
+                                            isRequest || isEffectiveDraft ? 'text-slate-600 font-bold' : 'text-white/90 font-bold'
+                                          }`}>
+                                            {isRequest && <span className="text-rose-600 font-black">希望</span>}
+                                            {isEffectiveDraft && <span>予定</span>}
+                                            {isHelper && <span className="bg-amber-300 text-slate-900 px-1 rounded">応援</span>}
+                                            <span className="truncate">{shift.role}</span>
+                                          </div>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </td>
+                            );
+                          })}
 
-                                              {/* 中段：過不足ステータス */}
-                                              <div className="my-0.5 flex justify-center items-center">
-                                                {isShortage ? (
-                                                  <span className="text-[10px] font-black leading-none bg-rose-700 text-white px-1 py-0.2 rounded shadow-2xs">
-                                                    -{diff}
-                                                  </span>
-                                                ) : isFull ? (
-                                                  <span className="text-[9px] font-black leading-none text-emerald-600">
-                                                    ✓
-                                                  </span>
-                                                ) : isSurplus ? (
-                                                  <span className="text-[9px] font-bold leading-none text-blue-600">
-                                                    +{Math.abs(diff)}
-                                                  </span>
-                                                ) : null}
-                                              </div>
+                          {/* 右固定：期間合計 */}
+                          <td className="sticky right-0 z-20 bg-white group-hover:bg-slate-50 border-l border-slate-200 px-2 py-2 text-center shadow-[-2px_0_6px_-4px_rgba(0,0,0,0.12)]">
+                            <div className={`font-black text-xs whitespace-nowrap ${
+                              isOverwork ? 'text-rose-600' :
+                              isUnassigned ? 'text-rose-600' :
+                              (stStat?.assignedDays || 0) > 0 ? 'text-slate-800' : 'text-slate-300'
+                            }`}>
+                              {stStat?.assignedDays || 0}日
+                            </div>
+                            <div className="text-[10px] font-mono text-slate-500 whitespace-nowrap">
+                              {stStat?.totalHours || 0}h
+                            </div>
+                            {isUnassigned && (
+                              <button
+                                type="button"
+                                onClick={() => setRescueStaffId(u.id)}
+                                className="mt-0.5 text-[9px] font-black bg-rose-100 hover:bg-rose-200 text-rose-700 px-1.5 py-0.2 rounded cursor-pointer whitespace-nowrap"
+                              >
+                                救済
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
 
-                                              {/* 下段：現在配置人数 */}
-                                              <div className={`text-[10px] font-black leading-none ${isShortage ? 'text-white' : actCount > 0 ? 'text-slate-800' : 'text-slate-300'}`}>
-                                                {actCount > 0 ? `${actCount}人` : '0'}
-                                              </div>
+                  {/* 下部固定：日別の出勤人数・過不足サマリー行 */}
+                  <tfoot className="sticky bottom-0 z-30 bg-slate-100 border-t-2 border-slate-300">
+                    <tr>
+                      <td className="sticky left-0 z-40 bg-slate-200/90 border-r border-slate-300 px-3 py-2 font-black text-slate-700 text-xs">
+                        日別合計・過不足
+                      </td>
+                      {dateRange.map(d => {
+                        const dStr = format(d, 'yyyy-MM-dd');
+                        const summary = daySummaryMap[dStr] || { assignedStaffCount: 0, shiftCount: 0, shortageCount: 0, requestCount: 0 };
+                        return (
+                          <td
+                            key={dStr}
+                            onClick={() => {
+                              setFocusedTimelineDate(dStr);
+                              setViewMode('timeline');
+                            }}
+                            className={`border-r border-slate-200 px-1 py-1.5 text-center cursor-pointer transition hover:bg-indigo-100/60 ${
+                              summary.shortageCount > 0 ? 'bg-rose-50' : ''
+                            }`}
+                          >
+                            <div className="font-black text-slate-800 text-[11px]">{summary.assignedStaffCount}名</div>
+                            {summary.shortageCount > 0 ? (
+                              <div className="text-[10px] font-black text-rose-600">不足 {summary.shortageCount}</div>
+                            ) : (
+                              <div className="text-[10px] font-bold text-emerald-600">充足</div>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="sticky right-0 z-40 bg-slate-200/90 border-l border-slate-300 px-2 py-2 text-center font-black text-indigo-700 text-xs">
+                        計{shifts.filter(s => s.status !== 'request').length}枠
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
+          /* ============================================================
+              ⏱️ ビュー②：時間軸タイムライン（営業時間フォーカス＆日付クイックジャンプ）
+             ============================================================ */
+          <div className="space-y-3">
+            {/* 📅 日付クイックジャンプバー（1日集中表示 / 全日表示 切替） */}
+            {dateRange.length > 1 && (
+              <div className="bg-white border border-slate-200 rounded-2xl p-2 flex items-center gap-1.5 overflow-x-auto shadow-2xs">
+                <button
+                  type="button"
+                  onClick={() => setFocusedTimelineDate(null)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-black transition cursor-pointer whitespace-nowrap shrink-0 ${
+                    focusedTimelineDate === null
+                      ? 'bg-indigo-600 text-white shadow-2xs'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  全{dateRange.length}日を表示
+                </button>
+                {dateRange.map(d => {
+                  const dStr = format(d, 'yyyy-MM-dd');
+                  const dow = d.getDay();
+                  const isSel = focusedTimelineDate === dStr;
+                  const summary = daySummaryMap[dStr];
+                  return (
+                    <button
+                      key={dStr}
+                      type="button"
+                      onClick={() => setFocusedTimelineDate(isSel ? null : dStr)}
+                      className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0 border ${
+                        isSel
+                          ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                          : dow === 0
+                            ? 'bg-rose-50/50 text-rose-700 border-rose-200 hover:bg-rose-100/70'
+                            : dow === 6
+                              ? 'bg-blue-50/50 text-blue-700 border-blue-200 hover:bg-blue-100/70'
+                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{format(d, 'M/d(E)', { locale: ja })}</span>
+                      {summary && summary.shortageCount > 0 && (
+                        <span className={`w-2 h-2 rounded-full ${isSel ? 'bg-amber-300' : 'bg-rose-500'}`} title={`不足 ${summary.shortageCount}名`} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="bg-slate-50 rounded-2xl overflow-y-auto relative max-h-[72vh] p-1 sm:p-2">
+              {loading ? (
+                <div className="h-64 flex justify-center items-center"><div className="animate-spin w-8 h-8 border-4 border-indigo-500 border-t-transparent rounded-full"></div></div>
+              ) : (
+                <div className="flex flex-col space-y-5">
+                  {dateRange
+                    .filter(d => !focusedTimelineDate || format(d, 'yyyy-MM-dd') === focusedTimelineDate)
+                    .map(d => {
+                    const dStr = format(d, 'yyyy-MM-dd');
+                    const dayShifts = shifts.filter(s => s.target_date === dStr && (showRequestsOverlay || s.status !== 'request'));
+                    const isToday = dStr === format(new Date(), 'yyyy-MM-dd');
+                    const summary = daySummaryMap[dStr];
+                    const visibleRoles = selectedRoleFilter === 'all' ? roles : roles.filter(r => r.name === selectedRoleFilter);
+
+                    return (
+                      <div key={dStr} className={`bg-white border ${isToday ? 'border-indigo-300 shadow-md' : 'border-slate-200 shadow-xs'} rounded-2xl overflow-hidden`}>
+                        <div className={`px-4 py-2.5 font-bold flex items-center justify-between border-b border-slate-200 ${isToday ? 'bg-indigo-50 text-indigo-800' : 'bg-slate-50 text-slate-800'}`}>
+                          <div className="flex items-center gap-2">
+                            <span className="text-base font-black">
+                              {format(d, 'M月d日')} ({format(d, 'E', { locale: ja })})
+                            </span>
+                            {isToday && <span className="text-[11px] bg-indigo-600 text-white px-2 py-0.5 rounded-full font-bold">本日</span>}
+                            {summary && (
+                              <span className="text-xs font-bold text-slate-500 ml-1">
+                                出勤 {summary.assignedStaffCount}名
+                              </span>
+                            )}
+                            {summary && summary.shortageCount > 0 && (
+                              <span className="text-[11px] bg-rose-100 text-rose-700 border border-rose-200 px-2 py-0.5 rounded-full font-black">
+                                ⚠️ 不足 {summary.shortageCount}名
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setViewMode('matrix');
+                              setFocusedTimelineDate(null);
+                            }}
+                            className="text-xs font-bold text-indigo-600 hover:underline cursor-pointer whitespace-nowrap shrink-0"
+                          >
+                            📊 一覧表へ戻る
+                          </button>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <div className="min-w-[820px]">
+                            <div className="flex border-b border-slate-200 bg-slate-50">
+                              <div className="w-48 shrink-0 p-2 font-bold text-slate-500 border-r border-slate-200 text-xs flex items-center justify-center bg-slate-100 sticky left-0 z-20">
+                                スタッフ / 役割
+                              </div>
+                              <div className="flex-1 flex">
+                                {timelineWindow.hours.map(h => (
+                                  <div key={h} className="flex-1 border-r border-slate-200 text-center py-1.5 bg-slate-50">
+                                    <span className="text-[11px] font-bold text-slate-500">{h}:00</span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+
+                            <div className="divide-y divide-slate-100">
+                              {visibleRoles.map(role => {
+                                const roleShifts = dayShifts.filter(s => {
+                                  if (s.role !== role.name) return false;
+                                  if (selectedDepartment !== 'all') {
+                                    const shiftStore = s.store_name || s.user?.store_name || s.user?.department;
+                                    if (enableStoreHelp) {
+                                      return shiftStore === selectedDepartment;
+                                    } else {
+                                      const userStore = s.user?.store_name || s.user?.department;
+                                      return userStore === selectedDepartment;
+                                    }
+                                  }
+                                  return true;
+                                });
+
+                                const deptStaffsWithRole = selectedDepartment !== 'all' 
+                                  ? filteredMatrixUsers.filter(u => {
+                                      const userStore = u.store_name || u.department;
+                                      return userStore === selectedDepartment && (userRoleMapState[u.id] || roles[0]?.name) === role.name;
+                                    }).map(u => u.id)
+                                  : [];
+                                const allowedIds = new Set(filteredMatrixUsers.map(u => u.id));
+                                const staffIds = [...new Set([...roleShifts.map(s => s.user_id), ...deptStaffsWithRole])].filter(id => allowedIds.has(id) || !staffSearchQuery.trim());
+
+                                return (
+                                  <React.Fragment key={role.name}>
+                                    {/* 🌟 役割ごとの必要枠＆過不足インテリジェントゲージ（営業時間フォーカス連動） */}
+                                    {(() => {
+                                      const dow = d.getDay();
+                                      const dayReqs = requirements.filter(r => r.day_of_week === dow && r.role === role.name);
+                                      const dayAssignedShifts = roleShifts.filter(s => s.status !== 'request');
+
+                                      let totalShortageCount = 0;
+
+                                      const hourData = timelineWindow.hours.map(h => {
+                                        let reqCount = 0;
+                                        dayReqs.forEach(req => {
+                                          const [sh] = req.start_time.split(':').map(Number);
+                                          const [eh, em] = req.end_time.split(':').map(Number);
+                                          const endHour = em > 0 ? eh : eh - 1;
+                                          if (h >= sh && h <= endHour) reqCount += req.required_count || 0;
+                                        });
+
+                                        let actCount = 0;
+                                        dayAssignedShifts.forEach(shift => {
+                                          const [sh] = shift.start_time.split(':').map(Number);
+                                          const [eh, em] = shift.end_time.split(':').map(Number);
+                                          const endHour = em > 0 ? eh : eh - 1;
+                                          if (h >= sh && h <= endHour) actCount++;
+                                        });
+
+                                        const diff = reqCount - actCount;
+                                        if (diff > 0) totalShortageCount += diff;
+
+                                        return { h, reqCount, actCount, diff };
+                                      });
+
+                                      return (
+                                        <div className="flex bg-slate-50/80 border-b border-slate-200">
+                                          <div className="w-48 shrink-0 px-3 py-2 font-bold text-slate-700 border-r border-slate-200 flex items-center justify-between gap-1 sticky left-0 z-10 bg-slate-100">
+                                            <div className="flex items-center gap-1.5 min-w-0">
+                                              <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: role.color }} />
+                                              <span className="text-xs font-black text-slate-800 truncate">{role.name}</span>
                                             </div>
-                                          );
-                                        })}
-                                      </div>
-                                    </div>
-                                  );
-                                })()}
+                                            {totalShortageCount > 0 ? (
+                                              <span className="text-[10px] bg-rose-600 text-white font-black px-1.5 py-0.5 rounded shrink-0">
+                                                -{totalShortageCount}不足
+                                              </span>
+                                            ) : dayReqs.length === 0 ? (
+                                              <button
+                                                onClick={() => navigate('/shift/admin/patterns')}
+                                                className="text-[10px] bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold px-1.5 py-0.5 rounded shrink-0 cursor-pointer"
+                                                title="必要人数枠の設定画面を開く"
+                                              >
+                                                枠未設定
+                                              </button>
+                                            ) : (
+                                              <span className="text-[10px] bg-emerald-100 text-emerald-700 font-bold px-1.5 py-0.5 rounded shrink-0">
+                                                ✓ 充足
+                                              </span>
+                                            )}
+                                          </div>
 
-                                {staffIds.length === 0 ? (
-                                   <div className="flex text-sm group">
-                                     <div className="w-56 shrink-0 p-2 text-slate-400 border-r border-slate-100 flex items-center sticky left-0 z-10 bg-white group-hover:bg-slate-50 transition-colors">
-                                       <span className="ml-6 text-xs">配置なし</span>
-                                     </div>
-                                     <div className="flex-1 flex relative bg-slate-50/20">
-                                        <div className="absolute inset-0 flex pointer-events-none">
-                                          {Array.from({length: 24}, (_, i) => i).map(h => (
-                                            <div key={h} className="flex-1 border-r border-slate-100/50 h-full"></div>
+                                          <div className="flex-1 flex relative min-h-[38px]">
+                                            {hourData.map(({ h, reqCount, actCount, diff }) => {
+                                              const isShortage = diff > 0;
+                                              const isFull = reqCount > 0 && diff === 0;
+                                              const isSurplus = reqCount > 0 && diff < 0;
+
+                                              return (
+                                                <div
+                                                  key={h}
+                                                  onClick={() => {
+                                                    if (isShortage) {
+                                                      const shStr = h.toString().padStart(2, '0') + ':00';
+                                                      const ehStr = (h + 1).toString().padStart(2, '0') + ':00';
+                                                      setModalData({
+                                                        target_date: dStr,
+                                                        role: role.name,
+                                                        start_time: shStr,
+                                                        end_time: ehStr,
+                                                        user_id: users[0]?.id
+                                                      });
+                                                      setIsModalOpen(true);
+                                                    }
+                                                  }}
+                                                  className={`flex-1 border-r border-slate-200 flex flex-col justify-center items-center py-0.5 text-center transition ${
+                                                    isShortage
+                                                      ? 'bg-rose-500 hover:bg-rose-600 text-white cursor-pointer'
+                                                      : isFull
+                                                        ? 'bg-emerald-50 text-emerald-800'
+                                                        : isSurplus
+                                                          ? 'bg-blue-50 text-blue-800'
+                                                          : 'text-slate-300'
+                                                  }`}
+                                                  title={`${h}:00〜${h+1}:00 / 必要: ${reqCount}名 / 配置: ${actCount}名${isShortage ? `（クリックで追加）` : ''}`}
+                                                >
+                                                  <div className="text-[10px] font-black leading-tight">
+                                                    {isShortage ? `-${diff}` : reqCount > 0 ? `${actCount}/${reqCount}` : actCount > 0 ? `${actCount}` : '·'}
+                                                  </div>
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+                                        </div>
+                                      );
+                                    })()}
+
+                                    {staffIds.length === 0 ? (
+                                      <div className="flex text-xs">
+                                        <div className="w-48 shrink-0 px-3 py-2 text-slate-400 border-r border-slate-100 sticky left-0 z-10 bg-white">
+                                          配置なし
+                                        </div>
+                                        <div className="flex-1 flex relative bg-slate-50/20">
+                                          {timelineWindow.hours.map(h => (
+                                            <div key={h} className="flex-1 border-r border-slate-100/60 h-full" />
                                           ))}
                                         </div>
-                                     </div>
-                                   </div>
-                                ) : (
-                                  staffIds.map(uid => {
-                                    const userObj = users.find(u => u.id === uid);
-                                    const userShifts = roleShifts.filter(s => s.user_id === uid);
-                                    const userStats = staffStats.find(st => st.userId === uid);
-                                    const isHelperStaff = enableStoreHelp && selectedDepartment !== 'all' && userObj?.department && userObj.department !== selectedDepartment;
+                                      </div>
+                                    ) : (
+                                      staffIds.map(uid => {
+                                        const userObj = users.find(u => u.id === uid);
+                                        const userShifts = roleShifts.filter(s => s.user_id === uid);
+                                        const userStats = staffStats.find(st => st.userId === uid);
+                                        const isHelperStaff = enableStoreHelp && selectedDepartment !== 'all' && userObj?.department && userObj.department !== selectedDepartment;
+                                        const isTodayWorking = userShifts.some(s => s.status !== 'request');
 
-                                    return (
-                                      <div key={uid} className="flex group hover:bg-slate-50 transition-colors">
-                                        <div className="w-56 shrink-0 p-2 font-bold text-slate-700 border-r border-slate-100 flex items-center justify-between sticky left-0 z-10 bg-white group-hover:bg-slate-50 transition-colors shadow-[1px_0_5px_-2px_rgba(0,0,0,0.1)]">
-                                          <div className="flex flex-col min-w-0 pr-1">
-                                            <div className="flex items-center justify-between gap-1">
-                                              <div className="flex items-center min-w-0">
-                                                <User className="w-3.5 h-3.5 mr-1 text-slate-400 shrink-0" />
-                                                <span className="truncate text-sm font-bold" title={userObj?.name || (userShifts[0]?.user?.name && userShifts[0]?.user?.name !== '不明' ? userShifts[0]?.user?.name : '') || '不明なユーザー'}>
-                                                  {userObj?.name || (userShifts[0]?.user?.name && userShifts[0]?.user?.name !== '不明' ? userShifts[0]?.user?.name : '') || '不明なユーザー'}
-                                                </span>
+                                        return (
+                                          <div key={uid} className="flex group hover:bg-slate-50 transition-colors">
+                                            {/* スリム化した左固定スタッフ列（2段構成・視認性重視） */}
+                                            <div
+                                              className="w-48 shrink-0 px-3 py-2 border-r border-slate-100 flex items-center justify-between gap-1.5 sticky left-0 z-10 bg-white group-hover:bg-slate-50 transition-colors shadow-[1px_0_5px_-2px_rgba(0,0,0,0.08)]"
+                                              title={userStats ? `期間計: ${userStats.assignedDays}日 (${userStats.totalHours}h) / 希望: ${userStats.requestedDays}日` : undefined}
+                                            >
+                                              <div className="min-w-0">
+                                                <div className="flex items-center gap-1.5">
+                                                  <span className={`w-2 h-2 rounded-full shrink-0 ${isTodayWorking ? 'bg-emerald-500' : 'bg-slate-300'}`} />
+                                                  <span className="truncate text-xs font-black text-slate-800">
+                                                    {userObj?.name || (userShifts[0]?.user?.name && userShifts[0]?.user?.name !== '不明' ? userShifts[0]?.user?.name : '') || '不明なユーザー'}
+                                                  </span>
+                                                  {isHelperStaff && (
+                                                    <span className="text-[9px] bg-amber-100 text-amber-800 font-black px-1 rounded shrink-0">応援</span>
+                                                  )}
+                                                </div>
+                                                <div className="flex items-center gap-1.5 mt-0.5 ml-3.5 text-[10px] text-slate-400">
+                                                  <span className="truncate">{userObj?.store_name || userObj?.department || '自店'}</span>
+                                                  {userStats && (
+                                                    <span className={`font-bold shrink-0 ${
+                                                      userStats.assignedDays >= 6 ? 'text-rose-600' : 'text-indigo-600'
+                                                    }`}>
+                                                      計{userStats.assignedDays}日/{userStats.totalHours}h
+                                                    </span>
+                                                  )}
+                                                </div>
                                               </div>
-                                              {/* 💬 スタッフ個別 LINE配信/プレビューボタン */}
                                               <button
                                                 type="button"
                                                 onClick={(e) => {
@@ -2594,170 +3091,83 @@ const ShiftCalendarView: React.FC = () => {
                                                 <MessageSquare className="w-3.5 h-3.5" />
                                               </button>
                                             </div>
-                                            {/* 所属店舗名 ＆ 他店舗からの応援バッジ */}
-                                            <div className="flex items-center gap-1 mt-0.5 ml-4 flex-wrap">
-                                              {(userObj?.store_name || userObj?.department || userShifts[0]?.store_name || userShifts[0]?.user?.store_name) && (
-                                                <span className="text-[10px] text-slate-400 font-medium truncate">
-                                                  {userObj?.store_name || userObj?.department || userShifts[0]?.store_name || userShifts[0]?.user?.store_name}
-                                                </span>
-                                              )}
-                                              {isHelperStaff && (
-                                                <span className="text-[9px] bg-amber-100 text-amber-800 font-black px-1 py-0.1 rounded border border-amber-300">
-                                                  🤝 応援
-                                                </span>
-                                              )}
-                                            </div>
-                                          </div>
-                                          {userStats && (() => {
-                                            const isTodayWorking = userShifts.length > 0;
-                                            const todayShiftsText = isTodayWorking 
-                                              ? userShifts.map(s => `${s.start_time.substring(0,5)}-${s.end_time.substring(0,5)}`).join(', ')
-                                              : '本日 休み';
 
-                                            return (
+                                            {/* 営業時間フォーカス時間軸セル */}
                                             <div 
-                                              className="flex flex-col items-end shrink-0 cursor-default select-none pl-1"
-                                              title={`【${userObj?.name || 'スタッフ'} の稼働状況】\n・本日の予定: ${isTodayWorking ? `出勤 (${todayShiftsText})` : '本日 休日（シフトなし）'}\n・今週の出勤計: ${userStats.assignedDays}日（${userStats.totalHours}時間）\n・本人希望日数: ${userStats.requestedDays}日\n${userStats.omittedDays > 0 ? `・省かれた希望: ${userStats.omittedDays}日（必要人数枠オーバーのため不採用）` : '・希望シフト: すべて採用済み'}\n${userStats.assignedDays >= 7 ? '🚨【労働基準法違反】週7日全勤・法定休日ゼロ！' : userStats.assignedDays === 6 ? '⚠️【休日不足】週6日出勤・休日1日のみ' : ''}`}
+                                              className="flex-1 relative min-h-[44px] group/cell bg-white flex cursor-pointer"
+                                              onClick={(e) => {
+                                                if ((e.target as HTMLElement).closest('.shift-block')) return;
+                                                openCellModal(uid, role.name, dStr);
+                                              }}
                                             >
-                                              {/* 1. 本日の出勤ステータス（本日出勤 vs 本日休みが一目で判明） */}
-                                              <div className="flex items-center gap-1 mb-0.5">
-                                                {isTodayWorking ? (
-                                                  <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.2 rounded border border-emerald-300 shadow-2xs flex items-center gap-1">
-                                                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                                                    本日出勤
-                                                  </span>
-                                                ) : (
-                                                  <span className="text-[10px] bg-slate-100 text-slate-500 font-medium px-1.5 py-0.2 rounded border border-slate-200">
-                                                    本日 休み
-                                                  </span>
-                                                )}
+                                              <div className="absolute inset-0 flex pointer-events-none">
+                                                {timelineWindow.hours.map(h => (
+                                                  <div key={h} className="flex-1 border-r border-slate-100/70 h-full" />
+                                                ))}
                                               </div>
 
-                                              {/* 2. 週全体の稼働日数サマリー（週○日と明記） */}
-                                              <div 
-                                                className={`flex items-center gap-1 text-[9px] font-bold px-1.5 py-0.2 rounded shadow-2xs ${
-                                                  userStats.assignedDays >= 7
-                                                    ? 'bg-rose-600 text-white animate-pulse'
-                                                    : userStats.assignedDays === 6
-                                                      ? 'bg-amber-600 text-white'
-                                                      : userStats.assignedDays === 0 
-                                                        ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                                        : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                                }`}
-                                              >
-                                                <span>
-                                                  {userStats.assignedDays >= 7
-                                                    ? '🚨 週7日(無休)'
-                                                    : userStats.assignedDays === 6
-                                                      ? '⚠️ 週6日'
-                                                      : userStats.assignedDays === 0
-                                                        ? '週0日(未配置)'
-                                                        : `週${userStats.assignedDays}日`}
-                                                </span>
-                                                <span className="text-[8px] text-slate-400 font-normal">
-                                                  ({userStats.totalHours}h)
-                                                </span>
-                                              </div>
+                                              <div className="absolute inset-0">
+                                                {userShifts.map(shift => {
+                                                  const [sh, sm] = shift.start_time.split(':').map(Number);
+                                                  const [eh, em] = shift.end_time.split(':').map(Number);
+                                                  const startMinutes = Math.max(0, (sh * 60 + sm) - timelineWindow.startHour * 60);
+                                                  const endMinutes = Math.min(timelineWindow.totalMinutes, (eh * 60 + em) - timelineWindow.startHour * 60);
+                                                  const leftPercent = (startMinutes / timelineWindow.totalMinutes) * 100;
+                                                  const widthPercent = Math.max(2, ((endMinutes - startMinutes) / timelineWindow.totalMinutes) * 100);
+                                                  const isRequest = shift.status === 'request';
+                                                  const isEffectiveDraft = shift.status === 'draft' || (isPeriodDraftMode && shift.status === 'confirmed');
+                                                  const isShiftHelper = enableStoreHelp && shift.store_name && userObj?.department && shift.store_name !== userObj.department;
 
-                                              {/* 3. サブインジケーター：希望と省きの内訳 */}
-                                              <div className="flex items-center mt-0.5 text-[8px] leading-tight font-medium">
-                                                {userStats.requestedDays > 0 ? (
-                                                  userStats.omittedDays > 0 ? (
-                                                    <span className="text-amber-700 font-bold bg-amber-50 px-1 py-0.2 rounded border border-amber-200" title={`希望${userStats.requestedDays}日中、${userStats.omittedDays}日が枠不足のため省かれています`}>
-                                                      希望{userStats.requestedDays}日中 (-{userStats.omittedDays}日)
-                                                    </span>
-                                                  ) : (
-                                                    <span className="text-emerald-700 bg-emerald-50 px-1 py-0.2 rounded border border-emerald-200/60">
-                                                      希望{userStats.requestedDays}日 全採用
-                                                    </span>
-                                                  )
-                                                ) : (
-                                                  <span className="text-slate-400">希望なし</span>
-                                                )}
+                                                  return (
+                                                    <div
+                                                      key={shift.id}
+                                                      onClick={(e) => { e.stopPropagation(); openEditModal(shift); }}
+                                                      className="shift-block absolute top-1.5 bottom-1.5 rounded-lg shadow-xs flex items-center justify-center text-white text-xs font-black hover:brightness-110 hover:-translate-y-0.5 transition-all z-10 px-2 overflow-hidden whitespace-nowrap cursor-pointer"
+                                                      style={{
+                                                        backgroundColor: role.color,
+                                                        backgroundImage: isRequest 
+                                                          ? 'repeating-linear-gradient(45deg, transparent, transparent 8px, rgba(255,255,255,0.35) 8px, rgba(255,255,255,0.35) 16px)'
+                                                          : undefined,
+                                                        opacity: isRequest ? 0.72 : isEffectiveDraft ? 0.88 : 1,
+                                                        border: isRequest ? '2px dashed #fff' : isEffectiveDraft ? '2px dotted #fff' : '1px solid rgba(0,0,0,0.12)',
+                                                        left: `${leftPercent}%`,
+                                                        width: `${widthPercent}%`
+                                                      }}
+                                                      title={`${isShiftHelper ? `【🤝 ${userObj?.department}より応援勤務】` : ''}勤務店舗: ${shift.store_name || userObj?.department || '自店'} (${isRequest ? "従業員の希望（未採用）" : isEffectiveDraft ? "確定予定（下書き）" : "確定済み"})`}
+                                                    >
+                                                      <div className="flex items-center gap-1 truncate pointer-events-none">
+                                                        {isShiftHelper && (
+                                                          <span className="bg-amber-300 text-slate-900 text-[9px] font-black px-1 rounded shrink-0">
+                                                            応援
+                                                          </span>
+                                                        )}
+                                                        <span>{shift.start_time.substring(0,5)}–{shift.end_time.substring(0,5)}</span>
+                                                        {isRequest && <span className="text-[10px] opacity-90">(希望)</span>}
+                                                        {isEffectiveDraft && <span className="text-[10px] opacity-90">(予定)</span>}
+                                                      </div>
+                                                    </div>
+                                                  );
+                                                })}
                                               </div>
                                             </div>
-                                            );
-                                          })()}
-                                        </div>
-                                        
-                                        <div 
-                                          className="flex-1 relative min-h-[44px] group/cell bg-white flex cursor-pointer"
-                                          onClick={(e) => {
-                                            if ((e.target as HTMLElement).closest('.shift-block')) return;
-                                            openCellModal(uid, role.name, dStr);
-                                          }}
-                                        >
-                                          <div className="absolute inset-0 flex pointer-events-none">
-                                            {Array.from({length: 24}, (_, i) => i).map(h => (
-                                              <div key={h} className="flex-1 border-r border-slate-100/50 h-full"></div>
-                                            ))}
                                           </div>
-                                          
-                                          <div className="absolute inset-0">
-                                            {userShifts.map(shift => {
-                                              const [sh, sm] = shift.start_time.split(':').map(Number);
-                                              const [eh, em] = shift.end_time.split(':').map(Number);
-                                              const startMinutes = sh * 60 + sm;
-                                              const endMinutes = eh * 60 + em;
-                                              
-                                              const totalMinutes = 24 * 60;
-                                              const leftPercent = (startMinutes / totalMinutes) * 100;
-                                              const widthPercent = ((endMinutes - startMinutes) / totalMinutes) * 100;
-                                              const isRequest = shift.status === 'request';
-                                              // 作成中フェーズ（isPeriodDraftMode）なら、正社員先入れで過去にconfirmedで入ったシフトも作成中（確定予定）として統一表示
-                                              const isEffectiveDraft = shift.status === 'draft' || (isPeriodDraftMode && shift.status === 'confirmed');
-                                              
-                                              // 🤝 応援勤務バッジ判定（シフトの勤務先とスタッフの所属店舗が異なる場合）
-                                              const isShiftHelper = enableStoreHelp && shift.store_name && userObj?.department && shift.store_name !== userObj.department;
-
-                                              return (
-                                                <div
-                                                  key={shift.id}
-                                                  onClick={(e) => { e.stopPropagation(); openEditModal(shift); }}
-                                                  className={`shift-block absolute top-1.5 bottom-1.5 rounded-md shadow-sm flex items-center justify-center text-white text-[11px] font-bold hover:brightness-110 hover:-translate-y-0.5 transition-all z-10 px-1.5 overflow-hidden whitespace-nowrap cursor-pointer`}
-                                                  style={{
-                                                    backgroundColor: role.color,
-                                                    backgroundImage: isRequest 
-                                                      ? `repeating-linear-gradient(45deg, transparent, transparent 10px, rgba(255,255,255,0.4) 10px, rgba(255,255,255,0.4) 20px)`
-                                                      : undefined,
-                                                    opacity: (isRequest || isEffectiveDraft) ? 0.8 : 1,
-                                                    border: isRequest ? '2px dashed #fff' : isEffectiveDraft ? '2px dotted #fff' : '1px solid rgba(0,0,0,0.15)',
-                                                    left: `${leftPercent}%`,
-                                                    width: `${widthPercent}%`
-                                                  }}
-                                                  title={`${isShiftHelper ? `【🤝 ${userObj?.department}より応援勤務】` : ''}勤務店舗: ${shift.store_name || userObj?.department || '自店'} (${isRequest ? "従業員の希望（未採用）" : isEffectiveDraft ? "確定予定（下書き）" : "確定済み"})`}
-                                                >
-                                                  <div className="flex items-center gap-1 truncate pointer-events-none">
-                                                    {isShiftHelper && (
-                                                      <span className="bg-amber-400 text-slate-900 text-[9px] font-black px-1 py-0.2 rounded shrink-0 shadow-2xs">
-                                                        🤝 {userObj?.department}応援
-                                                      </span>
-                                                    )}
-                                                    <span>{shift.start_time.substring(0,5)} - {shift.end_time.substring(0,5)}</span>
-                                                    {isRequest && " (希望)"}
-                                                    {isEffectiveDraft && " (確定予定)"}
-                                                  </div>
-                                                </div>
-                                              );
-                                            })}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    );
-                                  })
-                                )}
-                              </React.Fragment>
-                            );
-                          })}
+                                        );
+                                      })
+                                    )}
+                                  </React.Fragment>
+                                );
+                              })}
+                            </div>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {isModalOpen && (
