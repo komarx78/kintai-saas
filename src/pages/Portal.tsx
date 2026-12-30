@@ -256,46 +256,47 @@ export default function Portal() {
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 flex flex-col font-sans">
+    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 flex flex-col font-sans overflow-x-hidden">
       {/* Header */}
-      <header className="bg-white/80 backdrop-blur-md border-b border-gray-200 px-6 py-4 flex items-center justify-between sticky top-0 z-30 shadow-sm">
-        <div className="flex items-center space-x-3">
-          <div className="relative flex items-center justify-center p-2.5 rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 shadow-md ring-1 ring-white/30 overflow-hidden">
+      <header className="bg-white/80 backdrop-blur-md border-b border-gray-200 px-3 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-2 sticky top-0 z-30 shadow-sm">
+        <div className="flex items-center space-x-2 sm:space-x-3 min-w-0">
+          <div className="relative flex items-center justify-center p-2 sm:p-2.5 rounded-xl bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 shadow-md ring-1 ring-white/30 overflow-hidden shrink-0">
             <div className="absolute inset-0 bg-gradient-to-tr from-white/40 to-transparent opacity-60"></div>
-            <LayoutDashboard className="w-6 h-6 text-white relative z-10 drop-shadow-md" />
+            <LayoutDashboard className="w-5 h-5 sm:w-6 sm:h-6 text-white relative z-10 drop-shadow-md" />
           </div>
-          <div>
-            <h1 className="text-xl font-black bg-clip-text text-transparent bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 tracking-tight">
+          <div className="min-w-0">
+            <h1 className="text-sm sm:text-xl font-black bg-clip-text text-transparent bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 tracking-tight whitespace-nowrap">
               みんなの らくまる労務
             </h1>
-            <p className="text-xs text-gray-500 font-medium">統合ポータルダッシュボード</p>
+            <p className="text-[10px] sm:text-xs text-gray-500 font-medium whitespace-nowrap truncate">統合ポータルダッシュボード</p>
           </div>
         </div>
         
-        <div className="flex items-center space-x-3">
+        <div className="flex items-center space-x-1.5 sm:space-x-3 shrink-0">
           {(role === 'admin' || role === 'superadmin') && (
             <>
               <button
                 type="button"
                 onClick={() => setIsStaffInviteModalOpen(true)}
-                className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs px-3.5 py-2 rounded-xl transition border border-emerald-300 flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap shrink-0"
+                className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs p-2 md:px-3.5 md:py-2 rounded-xl transition border border-emerald-300 flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap shrink-0"
                 title="スタッフ向け公式LINE友だち追加QRコードや店舗用A4印刷を表示します"
               >
                 <span className="text-sm">💬</span>
-                <span>公式LINE案内</span>
+                <span className="hidden md:inline">公式LINE案内</span>
               </button>
 
               <button
                 onClick={() => navigateWithTenant('/settings/company')}
-                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs px-3.5 py-2 rounded-xl transition border border-indigo-200 flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap shrink-0"
+                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs p-2 md:px-3.5 md:py-2 rounded-xl transition border border-indigo-200 flex items-center gap-1.5 cursor-pointer shadow-xs whitespace-nowrap shrink-0"
+                title="会社・全社マスタ設定"
               >
                 <Building2 className="w-4 h-4 shrink-0" />
-                <span>会社・全社マスタ設定</span>
+                <span className="hidden md:inline">会社・全社マスタ設定</span>
               </button>
             </>
           )}
 
-          <div className="hidden sm:flex items-center space-x-2 bg-gray-50 px-3 py-1.5 rounded-full border border-gray-200">
+          <div className="hidden lg:flex items-center space-x-2 bg-gray-50 px-3 py-1.5 rounded-full border border-gray-200 whitespace-nowrap shrink-0">
             <span className="text-xs text-gray-500 font-medium">ログイン中:</span>
             <span className="text-xs font-bold text-gray-700">{name}</span>
             <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider ${
@@ -308,16 +309,17 @@ export default function Portal() {
 
           <button 
             onClick={handleLogout}
-            className="flex items-center text-sm font-medium text-gray-500 hover:text-red-600 transition-colors"
+            className="flex items-center text-sm font-medium text-gray-500 hover:text-red-600 p-2 sm:p-0 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="ログアウト"
           >
-            <LogOut className="w-4 h-4 mr-1.5" />
-            ログアウト
+            <LogOut className="w-4 h-4 sm:mr-1.5 shrink-0" />
+            <span className="hidden sm:inline">ログアウト</span>
           </button>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-6 py-8 sm:py-12 space-y-8">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-12 space-y-6 sm:space-y-8">
 
         {/* 💬 公式LINE スタッフ連携・店舗案内センター（特等席プレミアムカード） */}
         <div className="bg-gradient-to-r from-emerald-950 via-slate-900 to-teal-950 border-2 border-emerald-500/80 rounded-3xl p-5 sm:p-6 shadow-xl text-white relative overflow-hidden animate-fade-in-up">

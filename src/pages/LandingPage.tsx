@@ -26,54 +26,55 @@ export const LandingPage: React.FC = () => {
   const yearlySavings = monthlySavings * 12;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans selection:bg-blue-600 selection:text-white">
+    <div className="min-h-screen bg-slate-50 text-slate-800 font-sans selection:bg-blue-600 selection:text-white overflow-x-hidden">
       {/* ─── 1. 安心のトップ案内バー ─── */}
-      <div className="bg-gradient-to-r from-blue-700 via-sky-600 to-blue-700 text-white py-2 px-4 text-center text-xs sm:text-sm font-bold shadow-sm flex items-center justify-center gap-2">
-        <span className="bg-amber-400 text-slate-900 text-[10px] font-extrabold px-2 py-0.5 rounded-full">注目</span>
+      <div className="bg-gradient-to-r from-blue-700 via-sky-600 to-blue-700 text-white py-2 px-3 sm:px-4 text-center text-[11px] sm:text-sm font-bold shadow-sm flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
+        <span className="bg-amber-400 text-slate-900 text-[10px] font-extrabold px-2 py-0.5 rounded-full whitespace-nowrap shrink-0">注目</span>
         <span>中小企業・店舗のための人事労務クラウド！初期費用0円・最低利用料なし・1人月額300円</span>
       </div>
 
       {/* ─── 2. クリーン＆ホワイト ヘッダー ─── */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl bg-gradient-to-tr from-sky-500 via-blue-600 to-indigo-600 flex items-center justify-center font-black text-sm text-white shadow-md shadow-blue-500/20">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-sky-500 via-blue-600 to-indigo-600 flex items-center justify-center font-black text-xs sm:text-sm text-white shadow-md shadow-blue-500/20 shrink-0">
               らく
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="font-extrabold text-xl tracking-tight text-slate-900">みんなの らくまる労務</span>
-                <span className="bg-sky-100 text-sky-800 text-[11px] font-bold px-2 py-0.5 rounded-md border border-sky-200">
+                <span className="font-extrabold text-sm sm:text-xl tracking-tight text-slate-900 whitespace-nowrap">みんなの らくまる労務</span>
+                <span className="hidden md:inline-block bg-sky-100 text-sky-800 text-[11px] font-bold px-2 py-0.5 rounded-md border border-sky-200 whitespace-nowrap shrink-0">
                   中小零細企業 応援モデル
                 </span>
               </div>
-              <p className="text-xs text-slate-500 hidden sm:block">操作が「楽」に、労務が「丸ごと」解決する人事労務クラウド</p>
+              <p className="text-xs text-slate-500 hidden sm:block truncate">操作が「楽」に、労務が「丸ごと」解決する人事労務クラウド</p>
             </div>
           </div>
 
           <nav className="hidden lg:flex items-center gap-7 text-sm font-bold text-slate-600">
-            <a href="#problems" className="hover:text-blue-600 transition-colors">お悩み解決</a>
-            <a href="#features" className="hover:text-blue-600 transition-colors">充実の機能</a>
-            <a href="#comparison" className="hover:text-blue-600 transition-colors">他社との違い</a>
-            <a href="#pricing" className="hover:text-blue-600 transition-colors">料金シミュレーター</a>
-            <a href="#story" className="hover:text-blue-600 transition-colors">名前の由来</a>
-            <a href="#reasons" className="hover:text-blue-600 transition-colors">安さの秘密</a>
-            <a href="#faq" className="hover:text-blue-600 transition-colors">よくある質問</a>
+            <a href="#problems" className="hover:text-blue-600 transition-colors whitespace-nowrap">お悩み解決</a>
+            <a href="#features" className="hover:text-blue-600 transition-colors whitespace-nowrap">充実の機能</a>
+            <a href="#comparison" className="hover:text-blue-600 transition-colors whitespace-nowrap">他社との違い</a>
+            <a href="#pricing" className="hover:text-blue-600 transition-colors whitespace-nowrap">料金シミュレーター</a>
+            <a href="#story" className="hover:text-blue-600 transition-colors whitespace-nowrap">名前の由来</a>
+            <a href="#reasons" className="hover:text-blue-600 transition-colors whitespace-nowrap">安さの秘密</a>
+            <a href="#faq" className="hover:text-blue-600 transition-colors whitespace-nowrap">よくある質問</a>
           </nav>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               onClick={() => navigate('/')}
-              className="text-xs sm:text-sm font-bold text-slate-700 hover:text-blue-600 px-3.5 py-2 rounded-xl hover:bg-slate-100 transition-colors"
+              className="text-xs sm:text-sm font-bold text-slate-700 hover:text-blue-600 px-2.5 sm:px-3.5 py-2 rounded-xl hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               ログイン
             </button>
             <button
               onClick={() => navigate('/?mode=signup')}
-              className="px-5 py-2.5 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs sm:text-sm font-extrabold rounded-xl shadow-lg shadow-orange-500/25 hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5"
+              className="px-3 sm:px-5 py-2 sm:py-2.5 bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-600 hover:to-amber-600 text-white text-xs sm:text-sm font-extrabold rounded-xl shadow-lg shadow-orange-500/25 hover:scale-105 active:scale-95 transition-all flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <span>1ヶ月 無料体験</span>
-              <ArrowRight className="w-4 h-4" />
+              <span className="sm:hidden">無料体験</span>
+              <span className="hidden sm:inline">1ヶ月 無料体験</span>
+              <ArrowRight className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             </button>
           </div>
         </div>
