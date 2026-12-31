@@ -19,7 +19,7 @@ import {
 import { BILLING_MODELS, type BillingModelType } from '../lib/subscriptionBilling';
 import { fetchSystemSuggestions } from '../lib/systemSupportManager';
 import { purgeTenantLocalStorageCache } from '../lib/tenantCache';
-import { normalizeCustomAttendancePolicy, type CustomAttendancePolicy } from '../lib/attendancePolicy';
+import { normalizeCustomAttendancePolicy, DEFAULT_CUSTOM_ATTENDANCE_POLICY, type CustomAttendancePolicy } from '../lib/attendancePolicy';
 
 export default function SuperAdminDashboard() {
   const navigate = useNavigate();
@@ -61,6 +61,181 @@ export default function SuperAdminDashboard() {
   const [tenantModalTab, setTenantModalTab] = useState<'plan' | 'custom' | 'initial'>('plan');
   const [isSavingTenant, setIsSavingTenant] = useState(false);
   const [loadingTenants, setLoadingTenants] = useState(false);
+
+  // 🆕 新規会社おまかせ開設モーダル State
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [isCreatingTenant, setIsCreatingTenant] = useState(false);
+  const [createError, setCreateError] = useState('');
+  const [createdHandover, setCreatedHandover] = useState<{
+    companyName: string;
+    adminEmail: string;
+    adminPassword: string;
+    tenantId: string;
+    kioskOnly: boolean;
+    kioskRequirePin: boolean;
+    kioskPin: string;
+  } | null>(null);
+
+  const generateInitialPassword = () => {
+    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let pw = 'Rk';
+    for (let i = 0; i < 8; i++) {
+      pw += chars[Math.floor(Math.random() * chars.length)];
+    }
+    return pw;
+  };
+
+  const getDefaultTrialEnd = () => {
+    const d = new Date();
+    d.setDate(d.getDate() + (sysPrices.default_trial_days || 30));
+    return d.toISOString().slice(0, 10);
+  };
+
+  const [createForm, setCreateForm] = useState({
+    companyName: '',
+    adminName: '',
+    adminEmail: '',
+    adminPassword: '',
+    planType: 'trial',
+    trialEndsAt: '',
+    representativeName: '',
+    phoneNumber: '',
+    address: '',
+    closingDay: 31,
+    paymentMonth: 'current' as 'current' | 'next',
+    paymentDay: 25,
+    defaultWorkStart: '09:00',
+    defaultWorkEnd: '18:00',
+    defaultBreakMinutes: 60,
+    customPolicy: { ...DEFAULT_CUSTOM_ATTENDANCE_POLICY },
+  });
+
+  const openCreateTenantModal = () => {
+    setCreateError('');
+    setCreatedHandover(null);
+    setCreateForm({
+      companyName: '',
+      adminName: '',
+      adminEmail: '',
+      adminPassword: generateInitialPassword(),
+      planType: 'trial',
+      trialEndsAt: getDefaultTrialEnd(),
+      representativeName: '',
+      phoneNumber: '',
+      address: '',
+      closingDay: 31,
+      paymentMonth: 'current',
+      paymentDay: 25,
+      defaultWorkStart: '09:00',
+      defaultWorkEnd: '18:00',
+      defaultBreakMinutes: 60,
+      customPolicy: { ...DEFAULT_CUSTOM_ATTENDANCE_POLICY, locked_by_superadmin: true },
+    });
+    setCreateModalOpen(true);
+  };
+
+  const handleCreateNewTenant = async () => {
+    if (isCreatingTenant) return;
+    setCreateError('');
+    if (!createForm.companyName.trim()) {
+      setCreateError('会社名を入力してください。');
+      return;
+    }
+    if (!createForm.adminEmail.trim() || !createForm.adminEmail.includes('@')) {
+      setCreateError('お客様の管理者メールアドレスを入力してください。');
+      return;
+    }
+    if (createForm.adminPassword.length < 6) {
+      setCreateError('初期パスワードは6文字以上で設定してください。');
+      return;
+    }
+
+    setIsCreatingTenant(true);
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      if (!accessToken) {
+        setCreateError('ログインセッションが切れています。再ログインしてください。');
+        return;
+      }
+
+      const res = await fetch('/api/superadmin-create-tenant', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          ...createForm,
+          companyName: createForm.companyName.trim(),
+          adminName: createForm.adminName.trim() || `${createForm.companyName.trim()} 管理者`,
+          adminEmail: createForm.adminEmail.trim().toLowerCase(),
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setCreateError(data?.error || `新規会社の開設に失敗しました（HTTP ${res.status}）。`);
+        return;
+      }
+
+      if (data.tenant) {
+        setTenants((prev) => [data.tenant, ...prev.filter((t) => t.id !== data.tenant.id)]);
+      } else {
+        fetchTenants();
+      }
+
+      setCreatedHandover({
+        companyName: createForm.companyName.trim(),
+        adminEmail: createForm.adminEmail.trim().toLowerCase(),
+        adminPassword: createForm.adminPassword,
+        tenantId: data?.tenant?.id || '',
+        kioskOnly: createForm.customPolicy.kiosk_only_punch,
+        kioskRequirePin: createForm.customPolicy.kiosk_require_pin,
+        kioskPin: createForm.customPolicy.kiosk_common_pin || '0000',
+      });
+    } catch (err: any) {
+      console.error('handleCreateNewTenant error:', err);
+      setCreateError(err?.message || '通信エラーが発生しました。時間をおいて再度お試しください。');
+    } finally {
+      setIsCreatingTenant(false);
+    }
+  };
+
+  const buildHandoverText = (info: NonNullable<typeof createdHandover>) => {
+    const origin = window.location.origin;
+    const lines = [
+      `${info.companyName} 様`,
+      '',
+      '「みんなの らくまる労務」の御社専用環境をご用意いたしました！',
+      '初期設定および御社専用カスタマイズまで完了しておりますので、下記の情報でそのままログインしてご利用いただけます。',
+      '',
+      `■ ログインURL`,
+      `${origin}/login`,
+      '',
+      `■ 管理者ログインID（メールアドレス）`,
+      info.adminEmail,
+      '',
+      `■ 初期パスワード`,
+      info.adminPassword,
+    ];
+    if (info.kioskOnly) {
+      lines.push(
+        '',
+        `■ 会社タブレット専用 タイムカードURL`,
+        `${origin}/kintai/kiosk`,
+        '※管理者アカウントでログインした状態の会社タブレットで開いてご利用ください。'
+      );
+      if (info.kioskRequirePin) {
+        lines.push(`※タブレット打刻用 共通パスコード（PIN）：${info.kioskPin}`);
+      }
+    }
+    lines.push(
+      '',
+      'ご不明な点がございましたら、いつでもお気軽にお問い合わせください。'
+    );
+    return lines.join('\n');
+  };
 
   const openTenantEditor = (tenant: any, initialTab: 'plan' | 'custom' | 'initial' = 'plan') => {
     const customPolicy: CustomAttendancePolicy = normalizeCustomAttendancePolicy(
@@ -586,13 +761,23 @@ export default function SuperAdminDashboard() {
                 </p>
               </div>
 
-              <button
-                onClick={fetchTenants}
-                className="px-3.5 py-1.5 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${loadingTenants ? 'animate-spin' : ''}`} />
-                最新状況に更新
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={openCreateTenantModal}
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-sm transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  新規会社を開設して渡す
+                </button>
+                <button
+                  onClick={fetchTenants}
+                  className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loadingTenants ? 'animate-spin' : ''}`} />
+                  最新状況に更新
+                </button>
+              </div>
             </div>
 
             {/* サマリーメトリクス（クリックで即時絞り込み可能） */}
@@ -1277,6 +1462,404 @@ export default function SuperAdminDashboard() {
         )}
 
       </div>
+
+      {/* 🆕 新規会社「おまかせ開設＆引き渡し」モーダル */}
+      {createModalOpen && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+              <div>
+                <h3 className="font-black text-sm text-slate-900 flex items-center gap-2">
+                  <span className="bg-emerald-600 text-white px-2 py-0.5 rounded-lg text-[11px]">おまかせ開設</span>
+                  新規会社アカウントを発行して渡す
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  まだ登録していないお客様向けに、ログインID・パスワード・御社専用カスタマイズをまとめて作成します（メール認証不要で即ログイン可能）。
+                </p>
+              </div>
+              <button onClick={() => setCreateModalOpen(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer shrink-0">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {createdHandover ? (
+              <div className="overflow-y-auto pr-1 space-y-4 flex-1">
+                <div className="bg-emerald-50 border-2 border-emerald-200 rounded-2xl p-4 space-y-2">
+                  <div className="flex items-center gap-2 text-emerald-900 font-black text-sm">
+                    <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                    「{createdHandover.companyName}」様の環境を開設しました！
+                  </div>
+                  <p className="text-[11px] text-emerald-800">
+                    下の引き渡し案内文をコピーして、そのままLINEやメールでお客様へお送りください。お客様は登録作業なしで、すぐログインできます。
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                  <div>
+                    <div className="text-[10px] font-bold text-slate-500">管理者ログインID（メール）</div>
+                    <div className="font-mono font-black text-slate-900 text-xs mt-0.5 break-all">{createdHandover.adminEmail}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold text-slate-500">初期パスワード</div>
+                    <div className="font-mono font-black text-indigo-700 text-xs mt-0.5">{createdHandover.adminPassword}</div>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <div className="text-[10px] font-bold text-slate-500">ログインURL</div>
+                    <div className="font-mono text-slate-800 text-xs mt-0.5 break-all">{window.location.origin}/login</div>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="font-black text-slate-800 text-xs">📩 そのままLINE・メールで送れる引き渡し案内文</label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(buildHandoverText(createdHandover));
+                        alert('📋 引き渡し案内文をクリップボードにコピーしました！LINEやメールにそのまま貼り付けてお送りください。');
+                      }}
+                      className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-black text-xs cursor-pointer shadow-xs whitespace-nowrap"
+                    >
+                      📋 案内文をワンクリックコピー
+                    </button>
+                  </div>
+                  <textarea
+                    readOnly
+                    rows={11}
+                    value={buildHandoverText(createdHandover)}
+                    className="w-full p-3 bg-slate-50 border border-slate-300 rounded-xl font-sans text-xs text-slate-800 leading-relaxed"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={openCreateTenantModal}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    続けて別の会社を開設
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalOpen(false)}
+                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-black cursor-pointer whitespace-nowrap"
+                  >
+                    完了して一覧へ戻る
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="overflow-y-auto pr-1 space-y-4 flex-1">
+                  {createError && (
+                    <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded-xl text-xs font-bold leading-relaxed">
+                      ⚠️ {createError}
+                    </div>
+                  )}
+
+                  {/* セクション1：会社＆ログイン情報 */}
+                  <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-4 space-y-3">
+                    <h4 className="font-black text-slate-800 text-xs">1. 会社名 ＆ お客様ログイン情報（必須）</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">会社名 <span className="text-red-500">*</span></label>
+                        <input
+                          type="text"
+                          placeholder="例: 株式会社〇〇"
+                          value={createForm.companyName}
+                          onChange={e => setCreateForm({ ...createForm, companyName: e.target.value })}
+                          className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">管理者お名前（任意）</label>
+                        <input
+                          type="text"
+                          placeholder="例: 山田 太郎（未入力時は「会社名 管理者」）"
+                          value={createForm.adminName}
+                          onChange={e => setCreateForm({ ...createForm, adminName: e.target.value })}
+                          className="w-full p-2.5 bg-white border border-slate-300 rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">ログイン用メールアドレス <span className="text-red-500">*</span></label>
+                        <input
+                          type="email"
+                          placeholder="例: info@example.co.jp"
+                          value={createForm.adminEmail}
+                          onChange={e => setCreateForm({ ...createForm, adminEmail: e.target.value })}
+                          className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block font-bold text-slate-700">初期パスワード（6文字以上） <span className="text-red-500">*</span></label>
+                          <button
+                            type="button"
+                            onClick={() => setCreateForm({ ...createForm, adminPassword: generateInitialPassword() })}
+                            className="text-[10px] text-indigo-600 hover:underline font-black cursor-pointer"
+                          >
+                            🎲 自動再生成
+                          </button>
+                        </div>
+                        <input
+                          type="text"
+                          value={createForm.adminPassword}
+                          onChange={e => setCreateForm({ ...createForm, adminPassword: e.target.value })}
+                          className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono font-bold text-indigo-700"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">開始プラン</label>
+                        <select
+                          value={createForm.planType}
+                          onChange={e => setCreateForm({ ...createForm, planType: e.target.value })}
+                          className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-bold"
+                        >
+                          <option value="trial">トライアル中（無料体験）</option>
+                          <option value="paid">有料本契約</option>
+                          <option value="full_advance">👑 フルセットプラン（月額500円/名）</option>
+                          <option value="shift_only">📱 シフト＆LINE単体（月額300円/名）</option>
+                          <option value="kintai_only">⏱️ 勤怠＆労務単体（月額300円/名）</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-700 mb-1">トライアル期限</label>
+                        <input
+                          type="date"
+                          value={createForm.trialEndsAt}
+                          onChange={e => setCreateForm({ ...createForm, trialEndsAt: e.target.value })}
+                          className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* セクション2：会社専用カスタマイズ */}
+                  <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-black text-emerald-950 text-xs">2. 会社専用カスタマイズ（渡す前にセット）</h4>
+                      <label className="flex items-center gap-1.5 text-[11px] font-black text-amber-900 bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-lg cursor-pointer whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          checked={createForm.customPolicy.locked_by_superadmin}
+                          onChange={e =>
+                            setCreateForm({
+                              ...createForm,
+                              customPolicy: { ...createForm.customPolicy, locked_by_superadmin: e.target.checked }
+                            })
+                          }
+                          className="accent-amber-600 cursor-pointer"
+                        />
+                        🔒 企業側の変更をロック
+                      </label>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <label className="flex items-start justify-between gap-2 p-3 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-emerald-300">
+                        <div>
+                          <div className="font-black text-slate-800">📱 会社タブレット専用打刻</div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">スマホ打刻を禁止し共有タブレット専用にする</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={createForm.customPolicy.kiosk_only_punch}
+                          onChange={e =>
+                            setCreateForm({
+                              ...createForm,
+                              customPolicy: { ...createForm.customPolicy, kiosk_only_punch: e.target.checked }
+                            })
+                          }
+                          className="mt-0.5 h-4 w-4 accent-emerald-600 shrink-0 cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="flex items-start justify-between gap-2 p-3 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-emerald-300">
+                        <div>
+                          <div className="font-black text-slate-800">🙈 有給残数を従業員に見せない</div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">従業員画面の有給残数・年5日義務を非表示</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={createForm.customPolicy.hide_paid_leave_balance}
+                          onChange={e =>
+                            setCreateForm({
+                              ...createForm,
+                              customPolicy: { ...createForm.customPolicy, hide_paid_leave_balance: e.target.checked }
+                            })
+                          }
+                          className="mt-0.5 h-4 w-4 accent-emerald-600 shrink-0 cursor-pointer"
+                        />
+                      </label>
+
+                      <label className="flex items-start justify-between gap-2 p-3 bg-white rounded-xl border border-slate-200 cursor-pointer hover:border-emerald-300">
+                        <div>
+                          <div className="font-black text-slate-800">🔒 当日打刻の取消・リセットを隠す</div>
+                          <div className="text-[10px] text-slate-500 mt-0.5">修正は申請承認ルートのみに統一</div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={createForm.customPolicy.hide_self_punch_undo}
+                          onChange={e =>
+                            setCreateForm({
+                              ...createForm,
+                              customPolicy: { ...createForm.customPolicy, hide_self_punch_undo: e.target.checked }
+                            })
+                          }
+                          className="mt-0.5 h-4 w-4 accent-emerald-600 shrink-0 cursor-pointer"
+                        />
+                      </label>
+
+                      <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1.5">
+                        <label className="flex items-start justify-between gap-2 cursor-pointer">
+                          <div>
+                            <div className="font-black text-slate-800">🔑 タブレット打刻にPIN必須</div>
+                            <div className="text-[10px] text-slate-500 mt-0.5">誤タップ防止の共通パスコード</div>
+                          </div>
+                          <input
+                            type="checkbox"
+                            checked={createForm.customPolicy.kiosk_require_pin}
+                            onChange={e =>
+                              setCreateForm({
+                                ...createForm,
+                                customPolicy: { ...createForm.customPolicy, kiosk_require_pin: e.target.checked }
+                              })
+                            }
+                            className="mt-0.5 h-4 w-4 accent-emerald-600 shrink-0 cursor-pointer"
+                          />
+                        </label>
+                        {createForm.customPolicy.kiosk_require_pin && (
+                          <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
+                            <span className="text-[10px] font-bold text-slate-600">共通PIN:</span>
+                            <input
+                              type="text"
+                              maxLength={8}
+                              value={createForm.customPolicy.kiosk_common_pin}
+                              onChange={e =>
+                                setCreateForm({
+                                  ...createForm,
+                                  customPolicy: { ...createForm.customPolicy, kiosk_common_pin: e.target.value }
+                                })
+                              }
+                              className="w-24 px-2 py-0.5 border border-slate-300 rounded font-mono font-bold text-xs"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* セクション3：初期基本設定（締日・支払日・勤務時間） */}
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+                    <h4 className="font-black text-slate-800 text-xs">3. 初期基本設定（締日・支払日・標準勤務時間）</h4>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">給与締日</label>
+                        <select
+                          value={createForm.closingDay}
+                          onChange={e => setCreateForm({ ...createForm, closingDay: Number(e.target.value) })}
+                          className="w-full p-2 border border-slate-300 rounded-lg font-bold"
+                        >
+                          <option value={31}>末日締め</option>
+                          <option value={10}>10日締め</option>
+                          <option value={15}>15日締め</option>
+                          <option value={20}>20日締め</option>
+                          <option value={25}>25日締め</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">支払月</label>
+                        <select
+                          value={createForm.paymentMonth}
+                          onChange={e => setCreateForm({ ...createForm, paymentMonth: e.target.value === 'next' ? 'next' : 'current' })}
+                          className="w-full p-2 border border-slate-300 rounded-lg font-bold"
+                        >
+                          <option value="current">当月払い</option>
+                          <option value="next">翌月払い</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">支払日</label>
+                        <select
+                          value={createForm.paymentDay}
+                          onChange={e => setCreateForm({ ...createForm, paymentDay: Number(e.target.value) })}
+                          className="w-full p-2 border border-slate-300 rounded-lg font-bold"
+                        >
+                          <option value={5}>5日</option>
+                          <option value={10}>10日</option>
+                          <option value={15}>15日</option>
+                          <option value={20}>20日</option>
+                          <option value={25}>25日</option>
+                          <option value={28}>28日</option>
+                          <option value={31}>末日</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">標準始業</label>
+                        <input
+                          type="time"
+                          value={createForm.defaultWorkStart}
+                          onChange={e => setCreateForm({ ...createForm, defaultWorkStart: e.target.value })}
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">標準終業</label>
+                        <input
+                          type="time"
+                          value={createForm.defaultWorkEnd}
+                          onChange={e => setCreateForm({ ...createForm, defaultWorkEnd: e.target.value })}
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">標準休憩（分）</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={240}
+                          step={15}
+                          value={createForm.defaultBreakMinutes}
+                          onChange={e => setCreateForm({ ...createForm, defaultBreakMinutes: Number(e.target.value) })}
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 border-t border-slate-100 pt-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalOpen(false)}
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer whitespace-nowrap"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isCreatingTenant}
+                    onClick={handleCreateNewTenant}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl font-black cursor-pointer shadow-sm flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    {isCreatingTenant ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        環境を開設中...
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-4 h-4" />
+                        この内容で会社を開設して案内文を作る
+                      </>
+                    )}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 🏢 テナント個別設定モーダル（契約プラン・会社専用カスタマイズ・初期基本設定） */}
       {editingTenant && (
