@@ -9,6 +9,8 @@ export interface CustomAttendancePolicy {
   kiosk_require_pin: boolean;
   /** キオスク打刻時の共通4桁PIN（未設定時は '0000'） */
   kiosk_common_pin: string;
+  /** 販売者・特権本部がロックした場合、企業側の会社設定画面からは変更不可（閲覧専用）にする */
+  locked_by_superadmin: boolean;
 }
 
 export const DEFAULT_CUSTOM_ATTENDANCE_POLICY: CustomAttendancePolicy = {
@@ -17,6 +19,7 @@ export const DEFAULT_CUSTOM_ATTENDANCE_POLICY: CustomAttendancePolicy = {
   hide_self_punch_undo: false,
   kiosk_require_pin: false,
   kiosk_common_pin: '0000',
+  locked_by_superadmin: false,
 };
 
 export const normalizeCustomAttendancePolicy = (raw: unknown): CustomAttendancePolicy => {
@@ -33,5 +36,6 @@ export const normalizeCustomAttendancePolicy = (raw: unknown): CustomAttendanceP
       typeof obj.kiosk_common_pin === 'string' && obj.kiosk_common_pin.trim().length > 0
         ? obj.kiosk_common_pin.trim().slice(0, 8)
         : '0000',
+    locked_by_superadmin: Boolean(obj.locked_by_superadmin),
   };
 };

@@ -5228,15 +5228,22 @@ export default function CompanySettingsDashboard() {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-100 pb-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="bg-emerald-600 text-white px-2 py-0.5 rounded-lg text-xs font-black">
+                    <span className="bg-emerald-600 text-white px-2 py-0.5 rounded-lg text-xs font-black whitespace-nowrap">
                       🏢 会社専用カスタマイズ
                     </span>
                     <h4 className="font-black text-slate-800 text-sm">
                       現場運用スイッチ（タブレット専用打刻・従業員画面の表示制限）
                     </h4>
+                    {customAttendancePolicy.locked_by_superadmin && (
+                      <span className="bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 rounded-full text-[10px] font-black whitespace-nowrap">
+                        🔒 本部設定ロック中
+                      </span>
+                    )}
                   </div>
                   <p className="text-[11px] text-slate-500 mt-1">
-                    この会社だけの運用ルールをON/OFFで切り替えられます（設定後は画面右上の「すべての設定を保存」を押してください）。
+                    {customAttendancePolicy.locked_by_superadmin
+                      ? '現在この項目は運営本部にて御社専用に設定・保護されています。変更をご希望の場合は運営サポートまでご連絡ください。'
+                      : 'この会社だけの運用ルールをON/OFFで切り替えられます（設定後は画面右上の「すべての設定を保存」を押してください）。'}
                   </p>
                 </div>
 
@@ -5263,9 +5270,9 @@ export default function CompanySettingsDashboard() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className={`grid grid-cols-1 md:grid-cols-2 gap-3 ${customAttendancePolicy.locked_by_superadmin ? 'opacity-75' : ''}`}>
                 {/* 1. 会社タブレット専用打刻モード */}
-                <label className="flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                <label className={`flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 transition ${customAttendancePolicy.locked_by_superadmin ? 'cursor-not-allowed bg-slate-50/70' : 'hover:border-emerald-300 cursor-pointer'}`}>
                   <div>
                     <div className="text-xs font-black text-slate-800">📱 個人スマホ・PC打刻を禁止（会社タブレット専用）</div>
                     <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
@@ -5274,16 +5281,17 @@ export default function CompanySettingsDashboard() {
                   </div>
                   <input
                     type="checkbox"
+                    disabled={customAttendancePolicy.locked_by_superadmin}
                     checked={customAttendancePolicy.kiosk_only_punch}
                     onChange={(e) =>
                       setCustomAttendancePolicy((prev) => ({ ...prev, kiosk_only_punch: e.target.checked }))
                     }
-                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer disabled:cursor-not-allowed shrink-0"
                   />
                 </label>
 
                 {/* 2. 従業員画面の有給残数非表示 */}
-                <label className="flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                <label className={`flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 transition ${customAttendancePolicy.locked_by_superadmin ? 'cursor-not-allowed bg-slate-50/70' : 'hover:border-emerald-300 cursor-pointer'}`}>
                   <div>
                     <div className="text-xs font-black text-slate-800">🙈 従業員画面で有給休暇の残数を表示しない</div>
                     <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
@@ -5292,16 +5300,17 @@ export default function CompanySettingsDashboard() {
                   </div>
                   <input
                     type="checkbox"
+                    disabled={customAttendancePolicy.locked_by_superadmin}
                     checked={customAttendancePolicy.hide_paid_leave_balance}
                     onChange={(e) =>
                       setCustomAttendancePolicy((prev) => ({ ...prev, hide_paid_leave_balance: e.target.checked }))
                     }
-                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer disabled:cursor-not-allowed shrink-0"
                   />
                 </label>
 
                 {/* 3. 従業員による当日打刻の取消・リセットを禁止 */}
-                <label className="flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                <label className={`flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 transition ${customAttendancePolicy.locked_by_superadmin ? 'cursor-not-allowed bg-slate-50/70' : 'hover:border-emerald-300 cursor-pointer'}`}>
                   <div>
                     <div className="text-xs font-black text-slate-800">🔒 従業員による打刻の「取消・リセット」を隠す</div>
                     <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
@@ -5310,17 +5319,18 @@ export default function CompanySettingsDashboard() {
                   </div>
                   <input
                     type="checkbox"
+                    disabled={customAttendancePolicy.locked_by_superadmin}
                     checked={customAttendancePolicy.hide_self_punch_undo}
                     onChange={(e) =>
                       setCustomAttendancePolicy((prev) => ({ ...prev, hide_self_punch_undo: e.target.checked }))
                     }
-                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer disabled:cursor-not-allowed shrink-0"
                   />
                 </label>
 
                 {/* 4. 共有タブレット打刻時の共通PIN要求 */}
-                <div className="p-3.5 bg-white rounded-xl border border-slate-200 space-y-2">
-                  <label className="flex items-start justify-between gap-3 cursor-pointer">
+                <div className={`p-3.5 bg-white rounded-xl border border-slate-200 space-y-2 ${customAttendancePolicy.locked_by_superadmin ? 'bg-slate-50/70' : ''}`}>
+                  <label className={`flex items-start justify-between gap-3 ${customAttendancePolicy.locked_by_superadmin ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
                     <div>
                       <div className="text-xs font-black text-slate-800">🔑 共有タブレット打刻時にパスコード（PIN）を必須にする</div>
                       <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
@@ -5329,11 +5339,12 @@ export default function CompanySettingsDashboard() {
                     </div>
                     <input
                       type="checkbox"
+                      disabled={customAttendancePolicy.locked_by_superadmin}
                       checked={customAttendancePolicy.kiosk_require_pin}
                       onChange={(e) =>
                         setCustomAttendancePolicy((prev) => ({ ...prev, kiosk_require_pin: e.target.checked }))
                       }
-                      className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                      className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer disabled:cursor-not-allowed shrink-0"
                     />
                   </label>
                   {customAttendancePolicy.kiosk_require_pin && (
@@ -5342,12 +5353,13 @@ export default function CompanySettingsDashboard() {
                       <input
                         type="text"
                         maxLength={8}
+                        disabled={customAttendancePolicy.locked_by_superadmin}
                         value={customAttendancePolicy.kiosk_common_pin}
                         onChange={(e) =>
                           setCustomAttendancePolicy((prev) => ({ ...prev, kiosk_common_pin: e.target.value }))
                         }
                         placeholder="0000"
-                        className="w-28 px-2.5 py-1 text-xs font-mono font-bold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                        className="w-28 px-2.5 py-1 text-xs font-mono font-bold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
                       />
                     </div>
                   )}

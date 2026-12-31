@@ -19,6 +19,7 @@ import {
 import { BILLING_MODELS, type BillingModelType } from '../lib/subscriptionBilling';
 import { fetchSystemSuggestions } from '../lib/systemSupportManager';
 import { purgeTenantLocalStorageCache } from '../lib/tenantCache';
+import { normalizeCustomAttendancePolicy, type CustomAttendancePolicy } from '../lib/attendancePolicy';
 
 export default function SuperAdminDashboard() {
   const navigate = useNavigate();
@@ -57,7 +58,33 @@ export default function SuperAdminDashboard() {
   // Tenants State
   const [tenants, setTenants] = useState<any[]>([]);
   const [editingTenant, setEditingTenant] = useState<any>(null); // For modal
+  const [tenantModalTab, setTenantModalTab] = useState<'plan' | 'custom' | 'initial'>('plan');
+  const [isSavingTenant, setIsSavingTenant] = useState(false);
   const [loadingTenants, setLoadingTenants] = useState(false);
+
+  const openTenantEditor = (tenant: any, initialTab: 'plan' | 'custom' | 'initial' = 'plan') => {
+    const customPolicy: CustomAttendancePolicy = normalizeCustomAttendancePolicy(
+      tenant?.work_calendar_settings?.custom_attendance_policy
+    );
+    const pcs = tenant?.payroll_common_settings || {};
+    const wcs = tenant?.work_calendar_settings || {};
+    setTenantModalTab(initialTab);
+    setEditingTenant({
+      ...tenant,
+      _customPolicy: customPolicy,
+      _initialSetup: {
+        representative_name: tenant?.representative_name || '',
+        phone_number: tenant?.phone_number || '',
+        address: tenant?.address || '',
+        closing_day: Number(pcs.closing_day || 31),
+        payment_month: (pcs.payment_month === 'next' ? 'next' : 'current') as 'current' | 'next',
+        payment_day: Number(pcs.payment_day || 25),
+        default_work_start_time: wcs.default_work_start_time || '09:00',
+        default_work_end_time: wcs.default_work_end_time || '18:00',
+        default_break_minutes: Number(wcs.default_break_minutes ?? 60),
+      },
+    });
+  };
 
   // 🖨️ 全社公的書類テンプレート一覧 State
   const [customDocTemplates, setCustomDocTemplates] = useState<CustomDocTemplate[]>([]);
@@ -221,22 +248,55 @@ export default function SuperAdminDashboard() {
   };
 
   const handleSaveTenantCustomPrices = async () => {
-    if (!editingTenant) return;
+    if (!editingTenant || isSavingTenant) return;
+    setIsSavingTenant(true);
     try {
       const selectedPlan = editingTenant.plan_type || 'trial';
       const dbSafePlanType = ['shift_only', 'kintai_only', 'full_advance'].includes(selectedPlan)
         ? 'paid'
         : selectedPlan;
 
+      const customPolicy = normalizeCustomAttendancePolicy(editingTenant._customPolicy);
+      const initSetup = editingTenant._initialSetup || {};
+      const closingDay = Number(initSetup.closing_day || 31);
+      const paymentMonth: 'current' | 'next' = initSetup.payment_month === 'next' ? 'next' : 'current';
+      const paymentDay = Number(initSetup.payment_day || 25);
+
+      const closingDayText = closingDay >= 31 ? '毎月末日' : `毎月${closingDay}日`;
+      const paymentMonthText = paymentMonth === 'next' ? '翌月' : '当月';
+      const paymentDayText = `${paymentMonthText}${paymentDay >= 31 ? '末日' : `${paymentDay}日`}（金融機関振込）`;
+
       const updatedPayrollCommon = {
         ...(editingTenant.payroll_common_settings || {}),
-        selected_saas_plan: selectedPlan
+        selected_saas_plan: selectedPlan,
+        closing_day: closingDay,
+        payment_month: paymentMonth,
+        payment_day: paymentDay,
+      };
+
+      const updatedWorkCalendar = {
+        ...(editingTenant.work_calendar_settings || {}),
+        custom_attendance_policy: customPolicy,
+        default_work_start_time: initSetup.default_work_start_time || '09:00',
+        default_work_end_time: initSetup.default_work_end_time || '18:00',
+        default_break_minutes: Number(initSetup.default_break_minutes ?? 60),
+      };
+
+      const updatedLaborContract = {
+        ...(editingTenant.labor_contract_template_data || {}),
+        closing_day_text: closingDayText,
+        payment_day_text: paymentDayText,
       };
 
       const updatePayload: any = {
         name: editingTenant.name,
+        representative_name: initSetup.representative_name ?? editingTenant.representative_name ?? '',
+        phone_number: initSetup.phone_number ?? editingTenant.phone_number ?? '',
+        address: initSetup.address ?? editingTenant.address ?? '',
         plan_type: selectedPlan,
         payroll_common_settings: updatedPayrollCommon,
+        work_calendar_settings: updatedWorkCalendar,
+        labor_contract_template_data: updatedLaborContract,
         status: editingTenant.status || (selectedPlan === 'terminated' ? 'terminated' : selectedPlan === 'suspended' ? 'suspended' : 'active'),
         trial_ends_at: editingTenant.trial_ends_at,
         custom_billing_model: editingTenant.custom_billing_model || null,
@@ -252,13 +312,31 @@ export default function SuperAdminDashboard() {
         const retry = await supabase.from('tenants').update(updatePayload).eq('id', editingTenant.id);
         if (retry.error) throw retry.error;
       }
-      
+
+      // 給与計算テーブル（payroll_settings）にも締日・支払日を同期
+      try {
+        await supabase.from('payroll_settings').upsert(
+          {
+            tenant_id: editingTenant.id,
+            closing_day: closingDay,
+            payment_month: paymentMonth,
+            payment_day: paymentDay,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: 'tenant_id' }
+        );
+      } catch (psErr) {
+        console.warn('payroll_settings sync warning:', psErr);
+      }
+
       setTenants(tenants.map(t => t.id === editingTenant.id ? { ...t, ...updatePayload, plan_type: selectedPlan } : t));
       setEditingTenant(null);
-      alert('企業情報・プラン設定を保存しました。');
+      alert('企業情報・会社専用カスタマイズ・初期基本設定を保存しました。');
     } catch (err) {
       console.error(err);
-      alert('テナントの保存に失敗しました。');
+      alert('テナント設定の保存に失敗しました。通信状況や権限をご確認ください。');
+    } finally {
+      setIsSavingTenant(false);
     }
   };
 
@@ -658,11 +736,27 @@ export default function SuperAdminDashboard() {
                                     <div className="flex items-center gap-1.5">
                                       <span>{tenant.name || '名称未設定'}</span>
                                       {isTerminated && (
-                                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-red-100 text-red-700">解約済</span>
+                                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-red-100 text-red-700 whitespace-nowrap">解約済</span>
                                       )}
                                       {isSuspended && (
-                                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-orange-100 text-orange-800">停止中</span>
+                                        <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-orange-100 text-orange-800 whitespace-nowrap">停止中</span>
                                       )}
+                                      {(() => {
+                                        const cp = normalizeCustomAttendancePolicy(tenant?.work_calendar_settings?.custom_attendance_policy);
+                                        return (
+                                          <>
+                                            {cp.kiosk_only_punch && (
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-emerald-100 text-emerald-800 whitespace-nowrap">📱タブレット専用</span>
+                                            )}
+                                            {cp.hide_paid_leave_balance && (
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-slate-100 text-slate-700 whitespace-nowrap">🙈有給非表示</span>
+                                            )}
+                                            {cp.locked_by_superadmin && (
+                                              <span className="px-1.5 py-0.5 rounded text-[9px] font-black bg-amber-100 text-amber-800 whitespace-nowrap">🔒本部ロック</span>
+                                            )}
+                                          </>
+                                        );
+                                      })()}
                                     </div>
                                   </td>
                                   <td className="py-3 px-4 font-mono text-[11px] text-slate-400">
@@ -736,9 +830,9 @@ export default function SuperAdminDashboard() {
                                   <td className="py-3 px-4 text-right">
                                     <div className="flex items-center justify-end gap-1.5">
                                       <button
-                                        onClick={() => setEditingTenant(tenant)}
-                                        className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer"
-                                        title="企業情報・プラン・ステータス設定"
+                                        onClick={() => openTenantEditor(tenant, 'plan')}
+                                        className="px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                                        title="企業情報・会社専用カスタマイズ・初期基本設定"
                                       >
                                         <Edit className="w-3.5 h-3.5" /> 詳細・設定
                                       </button>
@@ -1184,172 +1278,541 @@ export default function SuperAdminDashboard() {
 
       </div>
 
-      {/* 🏢 テナント個別設定モーダル */}
+      {/* 🏢 テナント個別設定モーダル（契約プラン・会社専用カスタマイズ・初期基本設定） */}
       {editingTenant && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-xl w-full p-6 space-y-4 text-xs">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <h3 className="font-bold text-sm text-slate-900">企業情報・プラン設定編集: {editingTenant.name}</h3>
-              <button onClick={() => setEditingTenant(null)} className="text-slate-400 hover:text-slate-600">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">🏢 企業別 設定・カスタマイズ管理: {editingTenant.name}</h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  本部から事前設定してお渡しすることも、企業側画面から自由に設定することもできます（完全リアルタイム同期）。
+                </p>
+              </div>
+              <button onClick={() => setEditingTenant(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer shrink-0">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3">
-              <div>
-                <label className="block font-bold text-slate-700 mb-1">企業名</label>
-                <input
-                  type="text"
-                  value={editingTenant.name || ''}
-                  onChange={e => setEditingTenant({ ...editingTenant, name: e.target.value })}
-                  className="w-full p-2.5 border border-slate-300 rounded-xl"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block font-bold text-slate-700">プラン状態・ステータス</label>
-                    <div className="flex gap-1.5">
-                      {editingTenant.plan_type !== 'paid' && editingTenant.plan_type !== 'standard' && editingTenant.plan_type !== 'pro' && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingTenant({ ...editingTenant, plan_type: 'paid' })}
-                          className="text-[10px] text-emerald-600 font-black hover:underline cursor-pointer"
-                        >
-                          ⚡有料本契約
-                        </button>
-                      )}
-                      {editingTenant.plan_type !== 'trial' && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingTenant({ ...editingTenant, plan_type: 'trial' })}
-                          className="text-[10px] text-amber-600 font-black hover:underline cursor-pointer"
-                        >
-                          ↩トライアル
-                        </button>
-                      )}
-                      {editingTenant.plan_type !== 'terminated' && (
-                        <button
-                          type="button"
-                          onClick={() => setEditingTenant({ ...editingTenant, plan_type: 'terminated', status: 'terminated' })}
-                          className="text-[10px] text-red-600 font-black hover:underline cursor-pointer"
-                        >
-                          🛑契約終了
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <select
-                    value={editingTenant.plan_type || 'trial'}
-                    onChange={e => setEditingTenant({ 
-                      ...editingTenant, 
-                      plan_type: e.target.value,
-                      status: e.target.value === 'terminated' ? 'terminated' : e.target.value === 'suspended' ? 'suspended' : 'active'
-                    })}
-                    className="w-full p-2.5 border border-slate-300 rounded-xl font-bold"
-                  >
-                    <option value="trial">トライアル中（無料体験）</option>
-                    <option value="full_advance">👑 フルセットプラン（月額500円/名）</option>
-                    <option value="shift_only">📱 シフト＆LINE単体（月額300円/名）</option>
-                    <option value="kintai_only">⏱️ 勤怠＆労務単体（月額300円/名）</option>
-                    <option value="standard">スタンダード（有料）</option>
-                    <option value="pro">プロ（有料）</option>
-                    <option value="paid">有料本契約</option>
-                    <option value="terminated">契約終了・解約</option>
-                    <option value="suspended">一時利用停止</option>
-                  </select>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block font-bold text-slate-700">トライアル期限</label>
-                    <div className="flex gap-1">
-                      <button
-                        type="button"
-                        title="現在の期限または本日から30日延長"
-                        onClick={() => {
-                          const base = editingTenant.trial_ends_at ? new Date(editingTenant.trial_ends_at) : new Date();
-                          const targetDate = isNaN(base.getTime()) ? new Date() : base;
-                          targetDate.setDate(targetDate.getDate() + 30);
-                          setEditingTenant({ ...editingTenant, trial_ends_at: targetDate.toISOString().slice(0, 10) });
-                        }}
-                        className="px-1.5 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded text-[10px] font-black cursor-pointer transition"
-                      >
-                        +30日延長
-                      </button>
-                      <button
-                        type="button"
-                        title="期限設定を解除（無期限化）"
-                        onClick={() => setEditingTenant({ ...editingTenant, trial_ends_at: null })}
-                        className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded text-[10px] font-bold cursor-pointer transition"
-                      >
-                        クリア
-                      </button>
-                    </div>
-                  </div>
-                  <input
-                    type="date"
-                    value={editingTenant.trial_ends_at ? editingTenant.trial_ends_at.slice(0, 10) : ''}
-                    onChange={e => setEditingTenant({ ...editingTenant, trial_ends_at: e.target.value })}
-                    className="w-full p-2.5 border border-slate-300 rounded-xl font-mono"
-                  />
-                  {editingTenant.trial_ends_at && (
-                    <div className="mt-1 text-[10px] flex items-center justify-between text-slate-500">
-                      <span>設定期限: {new Date(editingTenant.trial_ends_at).toLocaleDateString('ja-JP')}</span>
-                      {(() => {
-                        const today = new Date();
-                        today.setHours(0, 0, 0, 0);
-                        const target = new Date(editingTenant.trial_ends_at);
-                        target.setHours(0, 0, 0, 0);
-                        const diffDays = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-                        if (diffDays < 0) {
-                          return <span className="text-red-600 font-bold">期限切れ（{Math.abs(diffDays)}日前）</span>;
-                        } else {
-                          return <span className="text-indigo-600 font-bold">本日より残り{diffDays}日</span>;
-                        }
-                      })()}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-slate-100 space-y-2">
-                <h4 className="text-xs font-black text-slate-800">💼 個別カスタム課金モデル（未指定時はシステム共通設定）</h4>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">個別課金モデル</label>
-                    <select
-                      value={editingTenant.custom_billing_model || ''}
-                      onChange={e => setEditingTenant({ ...editingTenant, custom_billing_model: e.target.value || null })}
-                      className="w-full p-2 border border-slate-300 rounded-lg text-xs"
-                    >
-                      <option value="">（システム共通設定に従う）</option>
-                      {BILLING_MODELS.map(m => (
-                        <option key={m.id} value={m.id}>{m.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">個別1人あたり月額単価 (円)</label>
-                    <input
-                      type="number"
-                      placeholder="共通設定を使用 (300円)"
-                      value={editingTenant.custom_unit_price_per_user || ''}
-                      onChange={e => setEditingTenant({ ...editingTenant, custom_unit_price_per_user: e.target.value === '' ? null : Number(e.target.value) })}
-                      className="w-full p-2 border border-slate-300 rounded-lg text-xs font-mono font-bold"
-                    />
-                  </div>
-                </div>
-              </div>
+            {/* 3タブ切り替えバー */}
+            <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl overflow-x-auto shrink-0">
+              <button
+                type="button"
+                onClick={() => setTenantModalTab('plan')}
+                className={`flex-1 px-3 py-2 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  tenantModalTab === 'plan'
+                    ? 'bg-white text-indigo-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                📋 契約・プラン・課金
+              </button>
+              <button
+                type="button"
+                onClick={() => setTenantModalTab('custom')}
+                className={`flex-1 px-3 py-2 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  tenantModalTab === 'custom'
+                    ? 'bg-white text-emerald-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                🎛️ 会社専用カスタマイズ
+              </button>
+              <button
+                type="button"
+                onClick={() => setTenantModalTab('initial')}
+                className={`flex-1 px-3 py-2 rounded-lg text-xs font-black transition cursor-pointer whitespace-nowrap shrink-0 ${
+                  tenantModalTab === 'initial'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                ⚙️ 初期基本設定（おまかせ導入）
+              </button>
             </div>
 
-            <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+            {/* タブ中身（スクロール領域） */}
+            <div className="overflow-y-auto pr-1 space-y-4 flex-1">
+              {tenantModalTab === 'plan' && (
+                <div className="space-y-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">企業名</label>
+                    <input
+                      type="text"
+                      value={editingTenant.name || ''}
+                      onChange={e => setEditingTenant({ ...editingTenant, name: e.target.value })}
+                      className="w-full p-2.5 border border-slate-300 rounded-xl"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-bold text-slate-700">プラン状態・ステータス</label>
+                        <div className="flex gap-1.5">
+                          {editingTenant.plan_type !== 'paid' && editingTenant.plan_type !== 'standard' && editingTenant.plan_type !== 'pro' && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingTenant({ ...editingTenant, plan_type: 'paid' })}
+                              className="text-[10px] text-emerald-600 font-black hover:underline cursor-pointer"
+                            >
+                              ⚡有料本契約
+                            </button>
+                          )}
+                          {editingTenant.plan_type !== 'trial' && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingTenant({ ...editingTenant, plan_type: 'trial' })}
+                              className="text-[10px] text-amber-600 font-black hover:underline cursor-pointer"
+                            >
+                              ↩トライアル
+                            </button>
+                          )}
+                          {editingTenant.plan_type !== 'terminated' && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingTenant({ ...editingTenant, plan_type: 'terminated', status: 'terminated' })}
+                              className="text-[10px] text-red-600 font-black hover:underline cursor-pointer"
+                            >
+                              🛑契約終了
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <select
+                        value={editingTenant.plan_type || 'trial'}
+                        onChange={e => setEditingTenant({ 
+                          ...editingTenant, 
+                          plan_type: e.target.value,
+                          status: e.target.value === 'terminated' ? 'terminated' : e.target.value === 'suspended' ? 'suspended' : 'active'
+                        })}
+                        className="w-full p-2.5 border border-slate-300 rounded-xl font-bold"
+                      >
+                        <option value="trial">トライアル中（無料体験）</option>
+                        <option value="full_advance">👑 フルセットプラン（月額500円/名）</option>
+                        <option value="shift_only">📱 シフト＆LINE単体（月額300円/名）</option>
+                        <option value="kintai_only">⏱️ 勤怠＆労務単体（月額300円/名）</option>
+                        <option value="standard">スタンダード（有料）</option>
+                        <option value="pro">プロ（有料）</option>
+                        <option value="paid">有料本契約</option>
+                        <option value="terminated">契約終了・解約</option>
+                        <option value="suspended">一時利用停止</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="block font-bold text-slate-700">トライアル期限</label>
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            title="現在の期限または本日から30日延長"
+                            onClick={() => {
+                              const base = editingTenant.trial_ends_at ? new Date(editingTenant.trial_ends_at) : new Date();
+                              const targetDate = isNaN(base.getTime()) ? new Date() : base;
+                              targetDate.setDate(targetDate.getDate() + 30);
+                              setEditingTenant({ ...editingTenant, trial_ends_at: targetDate.toISOString().slice(0, 10) });
+                            }}
+                            className="px-1.5 py-0.5 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded text-[10px] font-black cursor-pointer transition"
+                          >
+                            +30日延長
+                          </button>
+                          <button
+                            type="button"
+                            title="期限設定を解除（無期限化）"
+                            onClick={() => setEditingTenant({ ...editingTenant, trial_ends_at: null })}
+                            className="px-1.5 py-0.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded text-[10px] font-bold cursor-pointer transition"
+                          >
+                            クリア
+                          </button>
+                        </div>
+                      </div>
+                      <input
+                        type="date"
+                        value={editingTenant.trial_ends_at ? editingTenant.trial_ends_at.slice(0, 10) : ''}
+                        onChange={e => setEditingTenant({ ...editingTenant, trial_ends_at: e.target.value })}
+                        className="w-full p-2.5 border border-slate-300 rounded-xl font-mono"
+                      />
+                      {editingTenant.trial_ends_at && (
+                        <div className="mt-1 text-[10px] flex items-center justify-between text-slate-500">
+                          <span>設定期限: {new Date(editingTenant.trial_ends_at).toLocaleDateString('ja-JP')}</span>
+                          {(() => {
+                            const today = new Date();
+                            today.setHours(0, 0, 0, 0);
+                            const target = new Date(editingTenant.trial_ends_at);
+                            target.setHours(0, 0, 0, 0);
+                            const diffDays = Math.ceil((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+                            if (diffDays < 0) {
+                              return <span className="text-red-600 font-bold">期限切れ（{Math.abs(diffDays)}日前）</span>;
+                            } else {
+                              return <span className="text-indigo-600 font-bold">本日より残り{diffDays}日</span>;
+                            }
+                          })()}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <h4 className="text-xs font-black text-slate-800">💼 個別カスタム課金モデル（未指定時はシステム共通設定）</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">個別課金モデル</label>
+                        <select
+                          value={editingTenant.custom_billing_model || ''}
+                          onChange={e => setEditingTenant({ ...editingTenant, custom_billing_model: e.target.value || null })}
+                          className="w-full p-2 border border-slate-300 rounded-lg text-xs"
+                        >
+                          <option value="">（システム共通設定に従う）</option>
+                          {BILLING_MODELS.map(m => (
+                            <option key={m.id} value={m.id}>{m.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-slate-600 mb-1">個別1人あたり月額単価 (円)</label>
+                        <input
+                          type="number"
+                          placeholder="共通設定を使用 (300円)"
+                          value={editingTenant.custom_unit_price_per_user || ''}
+                          onChange={e => setEditingTenant({ ...editingTenant, custom_unit_price_per_user: e.target.value === '' ? null : Number(e.target.value) })}
+                          className="w-full p-2 border border-slate-300 rounded-lg text-xs font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {tenantModalTab === 'custom' && editingTenant._customPolicy && (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+                    <div>
+                      <div className="font-black text-emerald-900 text-xs">🏢 この会社だけの現場運用カスタマイズ</div>
+                      <div className="text-[11px] text-emerald-700 mt-0.5">
+                        ONにした項目だけこの会社に即時適用されます（他社には一切影響しません）。
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = `${window.location.origin}/kintai/kiosk`;
+                        navigator.clipboard?.writeText(url);
+                        alert('📋 共有タブレット打刻URL（/kintai/kiosk）をコピーしました。');
+                      }}
+                      className="px-3 py-1.5 bg-white hover:bg-emerald-100 text-emerald-800 border border-emerald-300 rounded-lg text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      🔗 共有タブレットURLコピー
+                    </button>
+                  </div>
+
+                  {/* 企業側ロック制御 */}
+                  <label className="flex items-start justify-between gap-3 p-3.5 bg-amber-50/80 rounded-xl border-2 border-amber-200 hover:border-amber-300 transition cursor-pointer">
+                    <div>
+                      <div className="text-xs font-black text-amber-950">🔒 企業側の設定画面から変更できないようにロックする（誤操作防止）</div>
+                      <p className="text-[11px] text-amber-800 mt-0.5 leading-relaxed">
+                        ONにすると、この会社の管理者画面ではカスタマイズ項目が「本部設定ロック中（閲覧専用）」になり、お客様がうっかりOFFに戻す事故を防ぎます。OFFのままなら企業側でも自由に変更できます。
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editingTenant._customPolicy.locked_by_superadmin)}
+                      onChange={e =>
+                        setEditingTenant({
+                          ...editingTenant,
+                          _customPolicy: { ...editingTenant._customPolicy, locked_by_superadmin: e.target.checked }
+                        })
+                      }
+                      className="mt-1 h-5 w-5 accent-amber-600 rounded cursor-pointer shrink-0"
+                    />
+                  </label>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <label className="flex items-start justify-between gap-3 p-3 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                      <div>
+                        <div className="text-xs font-black text-slate-800">📱 会社タブレット専用打刻</div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                          個人スマホ・PCからの打刻を禁止し、共有タブレット（/kintai/kiosk）のみに限定します。
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editingTenant._customPolicy.kiosk_only_punch)}
+                        onChange={e =>
+                          setEditingTenant({
+                            ...editingTenant,
+                            _customPolicy: { ...editingTenant._customPolicy, kiosk_only_punch: e.target.checked }
+                          })
+                        }
+                        className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-start justify-between gap-3 p-3 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                      <div>
+                        <div className="text-xs font-black text-slate-800">🙈 有給残数を従業員に見せない</div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                          従業員画面の有給残数カード・年5日義務バナーを非表示にします（管理画面では通常通り管理）。
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editingTenant._customPolicy.hide_paid_leave_balance)}
+                        onChange={e =>
+                          setEditingTenant({
+                            ...editingTenant,
+                            _customPolicy: { ...editingTenant._customPolicy, hide_paid_leave_balance: e.target.checked }
+                          })
+                        }
+                        className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    <label className="flex items-start justify-between gap-3 p-3 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                      <div>
+                        <div className="text-xs font-black text-slate-800">🔒 当日打刻の「取消・リセット」を隠す</div>
+                        <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                          従業員自身による当日打刻リセットを隠し、修正は申請承認ルートに統一します。
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editingTenant._customPolicy.hide_self_punch_undo)}
+                        onChange={e =>
+                          setEditingTenant({
+                            ...editingTenant,
+                            _customPolicy: { ...editingTenant._customPolicy, hide_self_punch_undo: e.target.checked }
+                          })
+                        }
+                        className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                      />
+                    </label>
+
+                    <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-2">
+                      <label className="flex items-start justify-between gap-3 cursor-pointer">
+                        <div>
+                          <div className="text-xs font-black text-slate-800">🔑 タブレット打刻にPINを必須化</div>
+                          <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                            名前タップ後に共通パスコード入力を求めます（誤タップ防止）。
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(editingTenant._customPolicy.kiosk_require_pin)}
+                          onChange={e =>
+                            setEditingTenant({
+                              ...editingTenant,
+                              _customPolicy: { ...editingTenant._customPolicy, kiosk_require_pin: e.target.checked }
+                            })
+                          }
+                          className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                        />
+                      </label>
+                      {editingTenant._customPolicy.kiosk_require_pin && (
+                        <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
+                          <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">共通PIN:</span>
+                          <input
+                            type="text"
+                            maxLength={8}
+                            value={editingTenant._customPolicy.kiosk_common_pin || '0000'}
+                            onChange={e =>
+                              setEditingTenant({
+                                ...editingTenant,
+                                _customPolicy: { ...editingTenant._customPolicy, kiosk_common_pin: e.target.value }
+                              })
+                            }
+                            placeholder="0000"
+                            className="w-28 px-2.5 py-1 text-xs font-mono font-bold border border-slate-300 rounded-lg"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {tenantModalTab === 'initial' && editingTenant._initialSetup && (
+                <div className="space-y-4">
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    <div className="font-black text-slate-800 text-xs">⚙️ おまかせ導入・初期基本設定（本部代行）</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      ここで設定した内容は、そのまま企業側の「会社設定」「給与計算」「雇用契約書」に自動反映されます（企業側からの変更も可能です）。
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">代表者名</label>
+                      <input
+                        type="text"
+                        placeholder="例: 山田 太郎"
+                        value={editingTenant._initialSetup.representative_name || ''}
+                        onChange={e =>
+                          setEditingTenant({
+                            ...editingTenant,
+                            _initialSetup: { ...editingTenant._initialSetup, representative_name: e.target.value }
+                          })
+                        }
+                        className="w-full p-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-bold text-slate-700 mb-1">代表電話番号</label>
+                      <input
+                        type="text"
+                        placeholder="例: 077-123-4567"
+                        value={editingTenant._initialSetup.phone_number || ''}
+                        onChange={e =>
+                          setEditingTenant({
+                            ...editingTenant,
+                            _initialSetup: { ...editingTenant._initialSetup, phone_number: e.target.value }
+                          })
+                        }
+                        className="w-full p-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block font-bold text-slate-700 mb-1">会社所在地（住所）</label>
+                      <input
+                        type="text"
+                        placeholder="例: 滋賀県大津市〇〇 1-2-3"
+                        value={editingTenant._initialSetup.address || ''}
+                        onChange={e =>
+                          setEditingTenant({
+                            ...editingTenant,
+                            _initialSetup: { ...editingTenant._initialSetup, address: e.target.value }
+                          })
+                        }
+                        className="w-full p-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <h4 className="font-black text-slate-800 text-xs">💴 給与締日・支払日（給与計算＆契約書へ自動同期）</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">給与締日</label>
+                        <select
+                          value={editingTenant._initialSetup.closing_day || 31}
+                          onChange={e =>
+                            setEditingTenant({
+                              ...editingTenant,
+                              _initialSetup: { ...editingTenant._initialSetup, closing_day: Number(e.target.value) }
+                            })
+                          }
+                          className="w-full p-2 border border-slate-300 rounded-lg font-bold"
+                        >
+                          <option value={31}>末日締め</option>
+                          <option value={10}>10日締め</option>
+                          <option value={15}>15日締め</option>
+                          <option value={20}>20日締め</option>
+                          <option value={25}>25日締め</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">支払月</label>
+                        <select
+                          value={editingTenant._initialSetup.payment_month || 'current'}
+                          onChange={e =>
+                            setEditingTenant({
+                              ...editingTenant,
+                              _initialSetup: {
+                                ...editingTenant._initialSetup,
+                                payment_month: e.target.value === 'next' ? 'next' : 'current'
+                              }
+                            })
+                          }
+                          className="w-full p-2 border border-slate-300 rounded-lg font-bold"
+                        >
+                          <option value="current">当月払い</option>
+                          <option value="next">翌月払い</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">支払日</label>
+                        <select
+                          value={editingTenant._initialSetup.payment_day || 25}
+                          onChange={e =>
+                            setEditingTenant({
+                              ...editingTenant,
+                              _initialSetup: { ...editingTenant._initialSetup, payment_day: Number(e.target.value) }
+                            })
+                          }
+                          className="w-full p-2 border border-slate-300 rounded-lg font-bold"
+                        >
+                          <option value={5}>5日</option>
+                          <option value={10}>10日</option>
+                          <option value={15}>15日</option>
+                          <option value={20}>20日</option>
+                          <option value={25}>25日</option>
+                          <option value={28}>28日</option>
+                          <option value={31}>末日</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-100 space-y-2">
+                    <h4 className="font-black text-slate-800 text-xs">⏰ 標準勤務時間（目安）</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">始業時刻</label>
+                        <input
+                          type="time"
+                          value={editingTenant._initialSetup.default_work_start_time || '09:00'}
+                          onChange={e =>
+                            setEditingTenant({
+                              ...editingTenant,
+                              _initialSetup: { ...editingTenant._initialSetup, default_work_start_time: e.target.value }
+                            })
+                          }
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">終業時刻</label>
+                        <input
+                          type="time"
+                          value={editingTenant._initialSetup.default_work_end_time || '18:00'}
+                          onChange={e =>
+                            setEditingTenant({
+                              ...editingTenant,
+                              _initialSetup: { ...editingTenant._initialSetup, default_work_end_time: e.target.value }
+                            })
+                          }
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-bold text-slate-600 mb-1">標準休憩（分）</label>
+                        <input
+                          type="number"
+                          min={0}
+                          max={240}
+                          step={15}
+                          value={editingTenant._initialSetup.default_break_minutes ?? 60}
+                          onChange={e =>
+                            setEditingTenant({
+                              ...editingTenant,
+                              _initialSetup: { ...editingTenant._initialSetup, default_break_minutes: Number(e.target.value) }
+                            })
+                          }
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 shrink-0">
               <button
                 type="button"
                 disabled={isDeletingTenant}
                 onClick={() => handleDeleteTenant(editingTenant)}
-                className="px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl font-bold border border-red-200 transition flex items-center gap-1.5 cursor-pointer text-xs"
+                className="px-3.5 py-2 bg-red-50 hover:bg-red-100 text-red-600 rounded-xl font-bold border border-red-200 transition flex items-center gap-1.5 cursor-pointer text-xs whitespace-nowrap"
                 title="【テスト用】この会社と配下の全データを完全抹消します"
               >
                 <Trash2 className="w-4 h-4" />
@@ -1360,16 +1823,17 @@ export default function SuperAdminDashboard() {
                 <button
                   type="button"
                   onClick={() => setEditingTenant(null)}
-                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer"
+                  className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold cursor-pointer whitespace-nowrap"
                 >
                   キャンセル
                 </button>
                 <button
                   type="button"
+                  disabled={isSavingTenant}
                   onClick={handleSaveTenantCustomPrices}
-                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold cursor-pointer shadow-xs"
+                  className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white rounded-xl font-bold cursor-pointer shadow-xs whitespace-nowrap"
                 >
-                  変更を保存する
+                  {isSavingTenant ? '保存中...' : 'すべての変更を保存する'}
                 </button>
               </div>
             </div>
