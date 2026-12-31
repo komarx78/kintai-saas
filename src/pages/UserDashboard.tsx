@@ -22,6 +22,11 @@ import {
   translateLeaveType,
   translateRequestStatus,
 } from '../lib/attendanceI18n';
+import {
+  type CustomAttendancePolicy,
+  DEFAULT_CUSTOM_ATTENDANCE_POLICY,
+  normalizeCustomAttendancePolicy,
+} from '../lib/attendancePolicy';
 
 const UserDashboard = () => {
   const navigate = useNavigate();
@@ -42,6 +47,7 @@ const UserDashboard = () => {
 
   const [companyHolidays, setCompanyHolidays] = useState<Set<string>>(new Set());
   const [roundingUnit, setRoundingUnit] = useState<number>(15);
+  const [customPolicy, setCustomPolicy] = useState<CustomAttendancePolicy>(DEFAULT_CUSTOM_ATTENDANCE_POLICY);
 
   // 📍 スマートフォンGPS打刻 ＆ 不正打刻防止 State
   const [isPunching, setIsPunching] = useState(false);
@@ -149,6 +155,7 @@ const UserDashboard = () => {
 
             if (tData?.work_calendar_settings) {
               const cal = tData.work_calendar_settings;
+              setCustomPolicy(normalizeCustomAttendancePolicy(cal.custom_attendance_policy));
               const holSet = new Set<string>();
               const curYear = new Date().getFullYear();
               
@@ -1477,6 +1484,20 @@ const UserDashboard = () => {
                   </div>
                 )}
                 
+                {customPolicy.kiosk_only_punch ? (
+                  <div className="w-full p-4 bg-indigo-50 border-2 border-indigo-200 rounded-2xl text-center space-y-1.5">
+                    <div className="text-sm font-black text-indigo-900 flex items-center justify-center gap-1.5">
+                      <span>🏢</span>
+                      <span>{t('kioskOnlyTitle')}</span>
+                    </div>
+                    <p className="text-xs text-indigo-800 leading-relaxed font-medium">
+                      {t('kioskOnlyDesc')}
+                    </p>
+                    <p className="text-[11px] text-indigo-600/90">
+                      {t('kioskOnlySub')}
+                    </p>
+                  </div>
+                ) : (
                 <div className="flex w-full gap-3 sm:gap-4">
                   <button 
                     onClick={handlePunchIn} 
@@ -1507,6 +1528,7 @@ const UserDashboard = () => {
                     )}
                   </button>
                 </div>
+                )}
                 
                 <div className="mt-4 flex flex-col space-y-3 items-center text-sm text-gray-600 w-full">
                   <div className="flex items-center flex-wrap justify-center gap-2">
@@ -1565,7 +1587,7 @@ const UserDashboard = () => {
                   )}
 
                   {/* 誤打刻・テスト打刻レスキューバー */}
-                  {status === '退勤済' && (
+                  {status === '退勤済' && !customPolicy.kiosk_only_punch && !customPolicy.hide_self_punch_undo && (
                     <div className="mt-2 p-3 bg-amber-50/90 border border-amber-200 rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-2.5 w-full shadow-2xs">
                       <span className="text-xs text-amber-900 font-bold flex items-center gap-1">
                         <span>💡</span>
@@ -1594,7 +1616,7 @@ const UserDashboard = () => {
                     </div>
                   )}
 
-                  {status === '勤務中' && (
+                  {status === '勤務中' && !customPolicy.kiosk_only_punch && !customPolicy.hide_self_punch_undo && (
                     <div className="mt-1 flex items-center justify-center w-full">
                       <button
                         type="button"
@@ -1610,11 +1632,15 @@ const UserDashboard = () => {
                 </div>
               </div>
 
-              {/* Leave Balance */}
+              {/* Leave Balance / Today Shift */}
               <div className="bg-white rounded-lg shadow-sm border border-gray-200 p-6">
-                <h2 className="text-lg font-medium text-gray-800 mb-4 border-b pb-2">{t('leaveBalanceTitle')}</h2>
+                <h2 className="text-lg font-medium text-gray-800 mb-4 border-b pb-2">
+                  {customPolicy.hide_paid_leave_balance ? t('todayShiftTitle') : t('leaveBalanceTitle')}
+                </h2>
                 
                 <div className="space-y-4">
+                  {!customPolicy.hide_paid_leave_balance && (
+                    <>
                   <div className="flex justify-between items-center gap-2 bg-blue-50 p-3 rounded-xl border border-blue-100">
                     <span className="font-bold text-blue-900 text-sm">{t('leaveGrantedThisYear')}</span>
                     <div className="inline-flex items-baseline gap-1 whitespace-nowrap shrink-0">
@@ -1652,6 +1678,8 @@ const UserDashboard = () => {
                       <span className="text-xs font-bold text-slate-500">{t('unitDay')}</span>
                     </div>
                   </div>
+                    </>
+                  )}
 
                   {/* 本日の確定シフト予定 */}
                   <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-3.5 flex items-center justify-between gap-2">
@@ -1687,6 +1715,7 @@ const UserDashboard = () => {
                     </button>
                   </div>
                   
+                  {!customPolicy.hide_paid_leave_balance && (
                   <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-md flex items-start">
                     <CheckCircle className="text-yellow-600 w-5 h-5 mr-2 mt-0.5 flex-shrink-0" />
                     <p className="text-sm text-yellow-800">
@@ -1705,6 +1734,7 @@ const UserDashboard = () => {
                       )}
                     </p>
                   </div>
+                  )}
                 </div>
               </div>
 
@@ -2707,6 +2737,7 @@ const UserDashboard = () => {
               {/* Right Side Column (Info & Recent History) */}
               <div className="space-y-6">
                 {/* Leave Balance Quick Card */}
+                {!customPolicy.hide_paid_leave_balance && (
                 <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">
                   <h3 className="text-sm font-bold text-gray-800 border-b pb-2 mb-3">{t('reqSideBalanceTitle')}</h3>
                   <div className="space-y-2.5">
@@ -2742,6 +2773,7 @@ const UserDashboard = () => {
                     </div>
                   </div>
                 </div>
+                )}
 
                 {/* Recent My Requests Card */}
                 <div className="bg-white rounded-xl shadow-sm border border-gray-200 p-5">

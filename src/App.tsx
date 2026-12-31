@@ -16,6 +16,7 @@ import ShiftPublicView from './pages/ShiftPublicView';
 import ShiftMonthlyView from './pages/ShiftMonthlyView';
 import ShiftRequestsView from './pages/ShiftRequestsView';
 import UserDashboard from './pages/UserDashboard';
+import KioskPunchPage from './pages/KioskPunchPage';
 import PayrollAdminDashboard from './pages/PayrollAdminDashboard';
 import PayrollUserDashboard from './pages/PayrollUserDashboard';
 import OnboardingAdminDashboard from './pages/OnboardingAdminDashboard';
@@ -220,6 +221,11 @@ function App() {
         <Route path="/kintai/user/*" element={
           <PrivateRoute>
             <UserDashboard />
+          </PrivateRoute>
+        } />
+        <Route path="/kintai/kiosk" element={
+          <PrivateRoute requiredRole="admin">
+            <KioskPunchPage />
           </PrivateRoute>
         } />
         <Route path="/shift/user" element={

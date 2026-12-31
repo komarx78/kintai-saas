@@ -3,6 +3,11 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import AppSwitcher from '../components/AppSwitcher';
 import { DEFAULT_EMPLOYMENT_RULES } from '../lib/defaultRules';
+import {
+  type CustomAttendancePolicy,
+  DEFAULT_CUSTOM_ATTENDANCE_POLICY,
+  normalizeCustomAttendancePolicy,
+} from '../lib/attendancePolicy';
 import { DEFAULT_DEDUCTION_SETTINGS, type DeductionCalculationSettings, type CustomPayrollItem, type ZenginCompanySettings } from '../lib/payrollEngine';
 import { OfficialCompanyCalendarDoc } from '../components/OfficialCompanyCalendarDoc';
 import { OrgChartPrintModal } from '../components/OrgChartPrintModal';
@@ -649,6 +654,7 @@ export default function CompanySettingsDashboard() {
   
   // ⚙️ 現場即応 打刻・時間丸め（マル目）State
   const [attendanceRules, setAttendanceRules] = useState<AttendanceRoundingRules>(DEFAULT_ROUNDING_RULES);
+  const [customAttendancePolicy, setCustomAttendancePolicy] = useState<CustomAttendancePolicy>(DEFAULT_CUSTOM_ATTENDANCE_POLICY);
   const [customPresets, setCustomPresets] = useState<CustomAttendancePreset[]>([]);
   const [newPresetModalOpen, setNewPresetModalOpen] = useState(false);
   const [newPresetName, setNewPresetName] = useState('');
@@ -1112,6 +1118,11 @@ export default function CompanySettingsDashboard() {
       }
       setCustomPresets(loadedPresets);
       saveCustomPresetsToStorage(tenantIdData, loadedPresets);
+
+      // 🏢 会社別 現場カスタマイズ設定（タブレット専用打刻・有給残数非表示等）を実DBから復元
+      setCustomAttendancePolicy(
+        normalizeCustomAttendancePolicy(tData?.work_calendar_settings?.custom_attendance_policy)
+      );
 
       // ⏱️ 会社別 休暇・代休・有給・労務ルールマスタ（残業36協定アラート・代休振休ルール）の復元
       let loadedLeaveRules = {
@@ -1769,7 +1780,8 @@ export default function CompanySettingsDashboard() {
         annual_holidays_count: defaultPattern.annual_holidays_count || computedAnnualHolidaysCount,
         holiday_text_summary: defaultPattern.holiday_text_summary || holSummary,
         attendance_rounding_rules: attendanceRules,
-        attendance_custom_presets: customPresets
+        attendance_custom_presets: customPresets,
+        custom_attendance_policy: customAttendancePolicy
       };
 
       // ローカルストレージに即時最優先保存（自社テナントIDで完全隔離）
@@ -5208,6 +5220,138 @@ export default function CompanySettingsDashboard() {
                 <p className="text-xs text-slate-400 mt-0.5">
                   タイムカード打刻時の丸め計算（マル目）、始業前・定時退勤バッファ、36協定の残業時間警告閾値、休日出勤の代休消滅期限を管理します。
                 </p>
+              </div>
+            </div>
+
+            {/* 🏢 会社別 現場カスタマイズ設定（タブレット専用打刻・有給残数非表示など） */}
+            <div className="bg-gradient-to-br from-emerald-50/70 via-white to-slate-50 p-5 rounded-2xl border-2 border-emerald-200/90 shadow-xs space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-emerald-100 pb-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="bg-emerald-600 text-white px-2 py-0.5 rounded-lg text-xs font-black">
+                      🏢 会社専用カスタマイズ
+                    </span>
+                    <h4 className="font-black text-slate-800 text-sm">
+                      現場運用スイッチ（タブレット専用打刻・従業員画面の表示制限）
+                    </h4>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    この会社だけの運用ルールをON/OFFで切り替えられます（設定後は画面右上の「すべての設定を保存」を押してください）。
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => navigate('/kintai/kiosk')}
+                    className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-black rounded-xl transition shadow-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <span>📱</span>
+                    <span>共有タブレット打刻画面を開く</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `${window.location.origin}/kintai/kiosk`;
+                      navigator.clipboard?.writeText(url);
+                      showToast('📋 共有タブレット打刻URL（/kintai/kiosk）をコピーしました');
+                    }}
+                    className="px-3 py-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 text-xs font-bold rounded-xl transition cursor-pointer whitespace-nowrap"
+                  >
+                    🔗 URLコピー
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* 1. 会社タブレット専用打刻モード */}
+                <label className="flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                  <div>
+                    <div className="text-xs font-black text-slate-800">📱 個人スマホ・PC打刻を禁止（会社タブレット専用）</div>
+                    <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                      ONにすると従業員のスマホ画面から出勤・退勤ボタンをロックし、会社に置いた共有タブレット（/kintai/kiosk）からのみ打刻できるようになります。
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={customAttendancePolicy.kiosk_only_punch}
+                    onChange={(e) =>
+                      setCustomAttendancePolicy((prev) => ({ ...prev, kiosk_only_punch: e.target.checked }))
+                    }
+                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+
+                {/* 2. 従業員画面の有給残数非表示 */}
+                <label className="flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                  <div>
+                    <div className="text-xs font-black text-slate-800">🙈 従業員画面で有給休暇の残数を表示しない</div>
+                    <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                      ONにするとスタッフ画面の有給残数カード・年5日取得義務バナーを非表示にします（管理画面側では引き続き正確に管理されます）。
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={customAttendancePolicy.hide_paid_leave_balance}
+                    onChange={(e) =>
+                      setCustomAttendancePolicy((prev) => ({ ...prev, hide_paid_leave_balance: e.target.checked }))
+                    }
+                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+
+                {/* 3. 従業員による当日打刻の取消・リセットを禁止 */}
+                <label className="flex items-start justify-between gap-3 p-3.5 bg-white rounded-xl border border-slate-200 hover:border-emerald-300 transition cursor-pointer">
+                  <div>
+                    <div className="text-xs font-black text-slate-800">🔒 従業員による打刻の「取消・リセット」を隠す</div>
+                    <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                      ONにするとスタッフ画面から当日の打刻取消・リセットボタンを隠し、修正は「打刻修正申請」のみに統一します。
+                    </p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={customAttendancePolicy.hide_self_punch_undo}
+                    onChange={(e) =>
+                      setCustomAttendancePolicy((prev) => ({ ...prev, hide_self_punch_undo: e.target.checked }))
+                    }
+                    className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                  />
+                </label>
+
+                {/* 4. 共有タブレット打刻時の共通PIN要求 */}
+                <div className="p-3.5 bg-white rounded-xl border border-slate-200 space-y-2">
+                  <label className="flex items-start justify-between gap-3 cursor-pointer">
+                    <div>
+                      <div className="text-xs font-black text-slate-800">🔑 共有タブレット打刻時にパスコード（PIN）を必須にする</div>
+                      <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                        ONにするとタブレットで名前をタップした後、共通パスコード入力を要求します（誤タップ防止）。
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={customAttendancePolicy.kiosk_require_pin}
+                      onChange={(e) =>
+                        setCustomAttendancePolicy((prev) => ({ ...prev, kiosk_require_pin: e.target.checked }))
+                      }
+                      className="mt-1 h-5 w-5 accent-emerald-600 rounded cursor-pointer shrink-0"
+                    />
+                  </label>
+                  {customAttendancePolicy.kiosk_require_pin && (
+                    <div className="flex items-center gap-2 pt-1 border-t border-slate-100">
+                      <span className="text-[11px] font-bold text-slate-600 whitespace-nowrap">共通パスコード:</span>
+                      <input
+                        type="text"
+                        maxLength={8}
+                        value={customAttendancePolicy.kiosk_common_pin}
+                        onChange={(e) =>
+                          setCustomAttendancePolicy((prev) => ({ ...prev, kiosk_common_pin: e.target.value }))
+                        }
+                        placeholder="0000"
+                        className="w-28 px-2.5 py-1 text-xs font-mono font-bold border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
 
